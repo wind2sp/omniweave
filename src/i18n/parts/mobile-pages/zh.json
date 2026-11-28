@@ -1,0 +1,23 @@
+{
+  "mobile.pg.title": "整理页面",
+  "mobile.pg.picked": "已选 {n} 页",
+  "mobile.pg.hint": "点按页面进行选择",
+  "mobile.pg.pickAll": "全选",
+  "mobile.pg.pickNone": "取消选择",
+  "mobile.pg.cell": "第 {n} 页",
+  "mobile.pg.actions": "页面工具",
+  "mobile.pg.turn": "旋转",
+  "mobile.pg.earlier": "前移",
+  "mobile.pg.later": "后移",
+  "mobile.pg.blank": "空白页",
+  "mobile.pg.extract": "提取",
+  "mobile.pg.split": "拆分",
+  "mobile.pg.delete": "删除",
+  "mobile.pg.keepOne": "不能删除全部页面，请至少保留一页。",
+  "mobile.pg.splitTitle": "每个文件几页？",
+  "mobile.pg.splitMsg": "将全部 {total} 页按此页数拆分为多个文件（保存为一个 ZIP）。",
+  "mobile.pg.splitNothing": "每个文件的页数应少于总页数。",
+  "mobile.pg.splitSuffix": "拆分",
+  "mobile.pg.pagesSuffix": "页",
+  "mobile.pg.blankName": "空白"
+}

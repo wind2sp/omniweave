@@ -5,7 +5,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../../../i18n";
 import type { Page } from "../../../core/types";
-import { capture } from "./MobileEditor";
+import { capture, Sheet } from "./MobileEditor";
+import { Icon } from "../icons";
+import { ask } from "../prompt";
+import { useStore } from "../../../core/store";
 
 type Sel = { r: number; c: number };
 
@@ -17,13 +20,15 @@ export function SheetEdit({ page, say }: { page: Page; say: (m: string) => void 
   const [scroll, setScroll] = useState({ x: 0, y: 0, z: 1 });
   const [sel, setSel] = useState<Sel>({ r: 0, c: 0 });
   const [text, setText] = useState("");
-  const [mods, setMods] = useState<{ sheet: typeof import("../../../render/sheet"); act: typeof import("../../sheet/sheetActions") } | null>(null);
+  const [mods, setMods] = useState<{ sheet: typeof import("../../../render/sheet"); act: typeof import("../../sheet/sheetActions"); edit: typeof import("../../sheet/sheetEdit") } | null>(null);
+  /** the cell's commands (Excel on a phone: 서식 · 행·열 · 정렬 · 시트) */
+  const [menu, setMenu] = useState(false);
   const sh = page.sheet!;
   const pointers = useRef(new Map<number, [number, number]>());
   const g = useRef<{ kind: "pan" | "pinch" | "tap"; x: number; y: number; s: typeof scroll; d?: number; moved?: boolean } | null>(null);
 
   useEffect(() => {
-    void Promise.all([import("../../../render/sheet"), import("../../sheet/sheetActions")]).then(([sheet, act]) => setMods({ sheet, act }));
+    void Promise.all([import("../../../render/sheet"), import("../../sheet/sheetActions"), import("../../sheet/sheetEdit")]).then(([sheet, act, edit]) => setMods({ sheet, act, edit }));
   }, []);
   useEffect(() => {
     const el = host.current;
@@ -95,6 +100,118 @@ export function SheetEdit({ page, say }: { page: Page; say: (m: string) => void 
     setSel((s) => ({ r: Math.max(0, s.r + dr), c: s.c }));
   };
 
+  /** what was typed goes in first (a command acts on the cell as it reads now) */
+  const settle = () => {
+    if (!mods) return;
+    const before = mods.act.editText(sh, sh.cells[addr(sel.r, sel.c)]);
+    if (text !== before) mods.act.enterText(page.id, sel.r, sel.c, text);
+  };
+  const one = { r0: sel.r, c0: sel.c, r1: sel.r, c1: sel.c };
+  const style = () => sh.styles[sh.cells[addr(sel.r, sel.c)]?.s ?? 0] ?? {};
+  const cmd = async (k: string) => {
+    if (!mods) return;
+    settle();
+    const { act, edit } = mods;
+    const fmts = act.numberFormats();
+    // the desktop's commands that act on the sheet's selection: the cell picked here
+    act.setSel(page.id, act.one(sel.r, sel.c));
+    switch (k) {
+      case "bold":
+        act.formatRange(page.id, one, (st) => ({ ...st, bold: !style().bold || undefined }));
+        break;
+      case "italic":
+        act.formatRange(page.id, one, (st) => ({ ...st, italic: !style().italic || undefined }));
+        break;
+      case "fill":
+        act.formatRange(page.id, one, (st) => ({ ...st, fill: style().fill ? undefined : "#FFF2CC" }));
+        break;
+      case "center":
+        act.formatRange(page.id, one, (st) => ({ ...st, h: style().h === "center" ? undefined : "center" }));
+        break;
+      case "comma":
+        act.formatRange(page.id, one, (st) => ({ ...st, fmt: "#,##0" }));
+        break;
+      case "currency":
+        act.formatRange(page.id, one, (st) => ({ ...st, fmt: fmts.currency }));
+        break;
+      case "percent":
+        act.formatRange(page.id, one, (st) => ({ ...st, fmt: fmts.percent }));
+        break;
+      case "rowAbove":
+        edit.changeLines(page.id, { axis: "row", at: sel.r, n: 1 });
+        break;
+      case "rowBelow":
+        if (edit.changeLines(page.id, { axis: "row", at: sel.r + 1, n: 1 })) setSel({ r: sel.r + 1, c: sel.c });
+        break;
+      case "rowDelete":
+        edit.changeLines(page.id, { axis: "row", at: sel.r, n: -1 });
+        break;
+      case "colLeft":
+        edit.changeLines(page.id, { axis: "col", at: sel.c, n: 1 });
+        break;
+      case "colDelete":
+        edit.changeLines(page.id, { axis: "col", at: sel.c, n: -1 });
+        break;
+      case "sortAsc":
+      case "sortDesc":
+        edit.quickSort(page.id, k === "sortDesc");
+        break;
+      case "clear":
+        act.clearRange(page.id, one);
+        break;
+      case "addSheet": {
+        const id = act.addSheet(page.id);
+        if (id) useStore.getState().set({ pageId: id, selection: [] });
+        break;
+      }
+      case "rename": {
+        const v = await ask({ title: tr("mobile.of.sx.rename"), initial: page.name });
+        if (v != null && v.trim() && v.trim() !== page.name && !act.renameSheet(page.id, v.trim())) say(tr("mobile.of.sx.renameRefused"));
+        break;
+      }
+    }
+    setMenu(false);
+  };
+  const groups: { title: string; items: { k: string; label: string; on?: boolean }[] }[] = [
+    {
+      title: tr("mobile.of.sx.format"),
+      items: [
+        { k: "bold", label: tr("mobile.ed.bold"), on: !!style().bold },
+        { k: "italic", label: tr("mobile.of.italic"), on: !!style().italic },
+        { k: "fill", label: tr("mobile.of.sx.fill"), on: !!style().fill },
+        { k: "center", label: tr("mobile.of.align.CENTER"), on: style().h === "center" },
+        { k: "comma", label: tr("mobile.of.sx.comma") },
+        { k: "currency", label: tr("mobile.of.sx.currency") },
+        { k: "percent", label: tr("mobile.of.sx.percent") },
+        { k: "clear", label: tr("mobile.of.sx.clear") },
+      ],
+    },
+    {
+      title: tr("mobile.of.sx.lines"),
+      items: [
+        { k: "rowAbove", label: tr("mobile.of.sx.rowAbove") },
+        { k: "rowBelow", label: tr("mobile.of.sx.rowBelow") },
+        { k: "rowDelete", label: tr("mobile.of.sx.rowDelete") },
+        { k: "colLeft", label: tr("mobile.of.sx.colLeft") },
+        { k: "colDelete", label: tr("mobile.of.sx.colDelete") },
+      ],
+    },
+    {
+      title: tr("mobile.of.sx.sortTitle"),
+      items: [
+        { k: "sortAsc", label: tr("mobile.of.sx.sortAsc") },
+        { k: "sortDesc", label: tr("mobile.of.sx.sortDesc") },
+      ],
+    },
+    {
+      title: tr("mobile.of.sx.sheet"),
+      items: [
+        { k: "addSheet", label: tr("mobile.of.sx.addSheet") },
+        { k: "rename", label: tr("mobile.of.sx.rename") },
+      ],
+    },
+  ];
+
   return (
     <div className="m-ed-sheetwrap">
       <form
@@ -109,7 +226,26 @@ export function SheetEdit({ page, say }: { page: Page; say: (m: string) => void 
         <button type="submit" className="m-btn m-btn-primary">
           {tr("mobile.ed.enter")}
         </button>
+        <button type="button" className="m-icon-btn m-ed-cellmenu" onClick={() => setMenu(true)} disabled={!mods} aria-label={tr("mobile.of.sx.menu", { cell: addr(sel.r, sel.c) })} title={tr("mobile.of.sx.menu", { cell: addr(sel.r, sel.c) })}>
+          <Icon name="cell" />
+        </button>
       </form>
+      {menu && (
+        <Sheet title={tr("mobile.of.sx.menu", { cell: addr(sel.r, sel.c) })} onClose={() => setMenu(false)}>
+          {groups.map((g) => (
+            <section key={g.title} className="m-ed-cellgroup">
+              <h3 className="m-label">{g.title}</h3>
+              <div className="m-ed-cellbtns">
+                {g.items.map((x) => (
+                  <button key={x.k} type="button" className={"m-tool" + (x.on ? " on" : "")} aria-pressed={x.on} onClick={() => void cmd(x.k)}>
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+        </Sheet>
+      )}
       <div className="m-ed-stage" ref={host} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <canvas ref={cv} style={{ width: size.w, height: size.h }} role="grid" aria-label={page.name} />
       </div>

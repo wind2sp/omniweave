@@ -9,5 +9,8 @@
   "spell.noSuggestions": "(추천 단어 없음)",
   "spell.ignoreAll": "모두 무시",
   "spell.addToDictionary": "사전에 추가",
-  "spell.hist.replace": "맞춤법 고치기"
+  "spell.hist.replace": "맞춤법 고치기",
+  "spell.toggleTipWeb": "입력을 멈추면 틀린 단어에 빨간 물결 밑줄을 긋습니다. 화면에만 보이고 저장·인쇄·내보내기에는 들어가지 않습니다. 영어(미국)와 한국어를 검사하며, 한국어 사전은 처음 쓸 때 인터넷에서 받습니다.",
+  "spell.usingWeb": "맞춤법 검사 사용 중(영어·한국어 사전)",
+  "spell.missingWeb": "이 언어는 브라우저 버전에서 검사하지 못합니다: {langs}. 영어(미국)와 한국어를 검사하며, 한국어 사전은 인터넷에 연결되어 있어야 받을 수 있습니다."
 }

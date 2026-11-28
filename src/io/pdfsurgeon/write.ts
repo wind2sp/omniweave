@@ -25,6 +25,7 @@ import { liveParts } from "../../core/liveVector";
 import { pathTextGlyphs } from "../../core/pathText";
 import type { Paint } from "../../core/style/types";
 import { drawableGradient, gradientFades, shadingDict, type GradientPaint } from "../pdfGradient";
+import { PDF_BLEND } from "../../core/style/blend";
 
 export interface PageEditInput {
   /** page index in the original PDF */
@@ -228,15 +229,17 @@ class Session {
     return n;
   }
 
-  private gsRefs = new Map<number, PDFRef>();
+  private gsRefs = new Map<string, PDFRef>();
   private gsNames = new Map<string, string>();
 
-  /** resource name of an ExtGState with fill and stroke alpha `alpha` (ca/CA) in the given owner */
-  gsName(owner: ResOwner, alpha: number): string {
+  /** resource name of an ExtGState with fill and stroke alpha `alpha` (ca/CA) and a blend mode (BM) in the given owner */
+  gsName(owner: ResOwner, alpha: number, blend = "NORMAL"): string {
     const a = Math.round(Math.min(1, Math.max(0, alpha)) * 1000) / 1000;
-    let ref = this.gsRefs.get(a);
-    if (!ref) this.gsRefs.set(a, (ref = this.doc.ctx.register(this.doc.ctx.obj({ Type: "ExtGState", ca: a, CA: a }))));
-    const k = `${owner.key}|${a}`;
+    const bm = blend !== "NORMAL" ? (PDF_BLEND as Record<string, string>)[blend] : undefined;
+    const rk = `${a}|${bm ?? ""}`;
+    let ref = this.gsRefs.get(rk);
+    if (!ref) this.gsRefs.set(rk, (ref = this.doc.ctx.register(this.doc.ctx.obj({ Type: "ExtGState", ca: a, CA: a, ...(bm ? { BM: bm } : {}) }))));
+    const k = `${owner.key}|${rk}`;
     let n = this.gsNames.get(k);
     if (!n) this.gsNames.set(k, (n = addResource(this, owner, "ExtGState", ref, "OmwGs")));
     return n;
@@ -661,7 +664,9 @@ async function emitAdded(se: Session, n: SceneNode, owner: ResOwner, toPdfM: M):
   const m = mul(nodeMatrix(n.transform), toPdfM);
   // node opacity → ExtGState ca/CA (applied per painting operation: where a node's own fill, stroke or
   // glyphs overlap they compound, unlike the screen's whole-node opacity)
-  const gs = n.opacity < 1 && (n.type === "VECTOR" || n.type === "IMAGE" || n.type === "TEXT") ? `/${se.gsName(owner, n.opacity)} gs ` : "";
+  // and its blend mode → BM (Illustrator's 투명도 패널: a shape drawn on a PDF / .ai page multiplied, screened …)
+  const blended = n.blendMode && n.blendMode !== "NORMAL" && !!(PDF_BLEND as Record<string, string>)[n.blendMode];
+  const gs = (n.opacity < 1 || blended) && (n.type === "VECTOR" || n.type === "IMAGE" || n.type === "TEXT") ? `/${se.gsName(owner, n.opacity, blended ? n.blendMode : "NORMAL")} gs ` : "";
   if (n.type === "VECTOR") {
     let fill = parseCss(n.fill);
     const stroke = parseCss(n.stroke);

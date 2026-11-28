@@ -1586,3 +1586,493 @@
 .m-app .m-editor:has(.m-ed-textsheet-bar) :is(.m-ed-pagebar, .m-ed-hint, .m-ed-bar) {
   visibility: hidden;
 }
+
+/* ───────── narrow phones (360 px and down to 320 px): no word broken in the middle ─────────
+   Labels keep the 14 px floor; what gives is the room around them — the chip's gaps and icon, the status pill's lines,
+   the edit button's share of the bottom bar. A label may take a second line only between words (keep-all). */
+.m-app .m-formats button {
+  gap: 4px;
+  min-width: 0;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+.m-app .m-formats button .m-ic {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.m-app .m-home-top h1 {
+  flex: 1 0 auto;
+  white-space: nowrap;
+}
+.m-app .m-home-top .m-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: 32px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  white-space: normal;
+  word-break: keep-all;
+  line-height: 1.25;
+}
+.m-app .m-nav button {
+  word-break: keep-all;
+  overflow-wrap: normal;
+  text-align: center;
+  line-height: 1.2;
+}
+@media (max-width: 359px) {
+  .m-app .m-viewer-bar .m-edit-go {
+    flex: 1.15;
+    margin: 0 2px;
+  }
+  .m-app .m-viewer-bar.has-edit {
+    gap: 0;
+  }
+  .m-app .m-nav {
+    padding-left: 2px;
+    padding-right: 2px;
+  }
+}
+
+/* ───────── home, 시안 A (2026-11-28): the promise on the logo's colours ─────────
+   The top of the home screen is the logo's violet with its teal and coral threads as light; in it the headline,
+   파일 열기 (white, the one big button) and the formats it opens as small badges. Below: 이어서 하기 (the Android app) or
+   열기 → 고치기 → 원래 형식으로 (the phone browser, which keeps no recent list), four jobs 2 × 2, the promise line.
+   The hero's colours are fixed in both themes (white type on a dark violet: 7:1 and up); the dark theme only deepens it. */
+.m-app {
+  --m-hero-1: #2b2160;
+  --m-hero-2: #4a3bc4;
+  --m-hero-3: #5a48d6;
+  --m-hero-teal: rgba(25, 166, 152, 0.55);
+  --m-hero-coral: rgba(232, 98, 90, 0.55);
+}
+:root[data-theme="dark"] .m-app {
+  --m-hero-1: #17122f;
+  --m-hero-2: #2a2170;
+  --m-hero-3: #3a2f9a;
+  --m-hero-teal: rgba(25, 166, 152, 0.45);
+  --m-hero-coral: rgba(232, 98, 90, 0.45);
+}
+.m-app .m-main.m-main-home {
+  padding-top: 0;
+}
+.m-app .m-hero {
+  position: relative;
+  overflow: hidden;
+  margin: 0 calc(-1 * var(--m-s4));
+  padding: calc(env(safe-area-inset-top, 0px) + var(--m-s1)) 20px 20px;
+  color: #fff;
+  background:
+    radial-gradient(120% 90% at 100% 0%, var(--m-hero-coral) 0%, transparent 46%),
+    radial-gradient(110% 80% at 0% 100%, var(--m-hero-teal) 0%, transparent 50%),
+    linear-gradient(160deg, var(--m-hero-1), var(--m-hero-2) 55%, var(--m-hero-3));
+}
+/* the logo's ring, faint, at the top right */
+.m-app .m-hero::before {
+  content: "";
+  position: absolute;
+  right: -54px;
+  top: -40px;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  border: 18px solid rgba(255, 255, 255, 0.07);
+  pointer-events: none;
+}
+.m-app .m-hero > * {
+  position: relative;
+}
+.m-app .m-hero-top {
+  display: flex;
+  align-items: center;
+  gap: var(--m-s2);
+  min-height: 56px;
+  padding: var(--m-s1) 0 var(--m-s2);
+}
+.m-app .m-hero-top .m-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+.m-app .m-hero-top h1 {
+  flex: 1 0 auto;
+  margin: 0;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  color: #fff;
+}
+.m-app .m-hero-top .m-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: 32px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  white-space: normal;
+  line-height: 1.25;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+.m-app .m-hero-top .m-status .m-ic {
+  color: #7ff0d8;
+}
+.m-app .m-main .m-hero-title {
+  margin: var(--m-s1) 0 0;
+  font-size: 25px;
+  line-height: 33px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+.m-app .m-hero-title em {
+  font-style: normal;
+  background: linear-gradient(90deg, #8ff3e2, #ffd0c2);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+/* forced colours (high contrast): the gradient text would vanish */
+@media (forced-colors: active) {
+  .m-app .m-hero-title em {
+    background: none;
+    color: inherit;
+  }
+}
+.m-app .m-hero-sub {
+  margin: var(--m-s2) 0 0;
+  font-size: var(--m-t4);
+  line-height: var(--m-lh4);
+  color: rgba(255, 255, 255, 0.86);
+}
+.m-app .m-open.m-hero-open {
+  margin-top: var(--m-s4);
+  min-height: 72px;
+  padding: var(--m-s3) var(--m-s4);
+  border-radius: 16px;
+  background: #fff;
+  color: #2b2160;
+  box-shadow: 0 6px 18px rgba(10, 6, 40, 0.35);
+}
+.m-app .m-open.m-hero-open:not(:disabled):active {
+  background: #ecebf7;
+}
+.m-app .m-hero-open > .m-ic:first-child {
+  color: #5a48d6;
+}
+.m-app .m-hero-open > span {
+  flex: 1;
+  min-width: 0;
+}
+.m-app .m-hero-open b {
+  font-size: 19px;
+  line-height: 26px;
+}
+.m-app .m-hero-open small {
+  color: #5d5a73; /* 6.4:1 on white */
+  opacity: 1;
+  font-weight: 500;
+}
+.m-app .m-hero-open .m-chev {
+  width: 20px;
+  height: 20px;
+  color: #8b86a8;
+}
+/* 열 수 있는 형식: twelve badges, each picking that format, in two even rows of six (a 360 px phone included) */
+.m-app .m-hero-fmts {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: var(--m-s3);
+}
+.m-app .m-hero-fmts-label {
+  grid-column: 1 / -1;
+  font-size: var(--m-t4);
+  line-height: var(--m-lh4);
+  color: rgba(255, 255, 255, 0.84);
+}
+.m-app .m-hero-fmts button {
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--k) 70%, #fff);
+  color: #fff;
+  font-size: var(--m-t4);
+  line-height: var(--m-lh4);
+  font-weight: 700;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+/* 기타: the way on to every other format (the same as 파일 열기) — a dashed edge, the badges' open end */
+.m-app .m-hero-fmts button.m-k-other {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.5);
+  box-shadow: none;
+}
+.m-app .m-hero-fmts button:not(:disabled):active {
+  background: rgba(255, 255, 255, 0.24);
+}
+.m-app .m-hero-fmts button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+/* the rows under the hero: a label with its "all" link on the right */
+.m-app .m-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--m-s2);
+  margin: 14px 2px 6px;
+}
+.m-app .m-label-row .m-label {
+  margin: 0;
+}
+.m-app .m-link {
+  min-height: 40px;
+  padding: 0 2px;
+  color: var(--m-accent-text);
+  font-size: var(--m-t4);
+  line-height: var(--m-lh4);
+  font-weight: 500;
+  text-align: right;
+}
+/* 이어서 하기: two recent files, one card */
+.m-app .m-cont-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-line);
+}
+.m-app .m-cont-list li + li {
+  border-top: 1px solid var(--m-line);
+}
+.m-app .m-cont-row {
+  display: flex;
+  align-items: center;
+  gap: var(--m-s3);
+  width: 100%;
+  min-height: 68px;
+  padding: 10px var(--m-s3);
+  text-align: left;
+  color: var(--m-ink);
+}
+.m-app .m-cont-row:not(:disabled):active {
+  background: var(--m-fill);
+}
+.m-app .m-cont-thumb {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 48px;
+  border-radius: 7px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--m-fill);
+  color: var(--m-ink-2);
+}
+.m-app .m-cont-thumb::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--k);
+}
+.m-app .m-cont-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  background: #fff;
+}
+.m-app .m-cont-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.m-app .m-cont-body b {
+  font-size: var(--m-t3);
+  line-height: var(--m-lh3);
+  font-weight: var(--m-w-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-app .m-cont-body small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: var(--m-t4);
+  line-height: var(--m-lh4);
+  color: var(--m-ink-3);
+}
+.m-app .m-cont-body .m-tag {
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--m-fill);
+}
+.m-app .m-cont-body .m-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--m-ok);
+  font-weight: 500;
+}
+.m-app .m-cont-body .m-saved .m-ic {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.2;
+}
+.m-app .m-cont-row .m-chev {
+  width: 20px;
+  height: 20px;
+}
+/* the phone browser (and the app before its first file): 열기 → 고치기 → 원래 형식으로 as one card */
+.m-app .m-main-home > .m-thread-intro {
+  display: flex;
+  align-items: center;
+  margin-top: var(--m-s4);
+  padding: var(--m-s3) 14px;
+  border: 1px solid var(--m-line);
+  border-radius: 16px;
+  background: var(--m-surface);
+}
+.m-app .m-main-home > .m-thread-intro .m-th {
+  flex: 1 1 auto;
+  gap: 6px;
+}
+.m-app .m-main-home > .m-thread-intro .m-th:last-child {
+  flex: 0 0 auto;
+}
+.m-app .m-main-home > .m-thread-intro .m-th:not(:last-child)::after {
+  margin: 0 6px 0 2px;
+  min-width: 12px;
+}
+.m-app .m-main-home > .m-thread-intro i {
+  width: 26px;
+  height: 26px;
+  border-radius: 13px;
+}
+/* 바로 하기: four cards, two by two */
+.m-app .m-jobs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.m-app .m-job {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 116px;
+  padding: 14px 14px 13px;
+  border-radius: 16px;
+  background: var(--m-surface);
+  border: 1px solid var(--m-line);
+  text-align: left;
+  color: var(--m-ink);
+}
+.m-app .m-job:not(:disabled):active {
+  background: var(--m-fill);
+}
+.m-app .m-job-icon {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--k) 13%, transparent);
+  color: var(--k);
+}
+.m-app .m-job b {
+  font-size: var(--m-t3);
+  line-height: var(--m-lh3);
+  font-weight: var(--m-w-bold);
+}
+.m-app .m-job small {
+  margin-top: 2px;
+  font-size: var(--m-t4);
+  line-height: var(--m-lh4);
+  color: var(--m-ink-3);
+}
+/* the promise: nothing leaves the phone, no ads, no sign-in */
+.m-app .m-trust {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  margin: 20px 0 0;
+  font-size: var(--m-t4);
+  line-height: var(--m-lh4);
+  color: var(--m-ink-3);
+}
+.m-app .m-trust span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.m-app .m-trust .m-ic {
+  width: 16px;
+  height: 16px;
+  color: var(--m-ok);
+}
+/* the tools tab: the PC feature screen first in the PC program's list */
+.m-app .m-desk-tool .m-tool-icon {
+  color: var(--m-accent-text);
+}
+
+/* editor top bar: '상세 편집' — a word, not '…', so the way to the full PC editing screen is seen; outlined, apart from the filled 저장 */
+.m-app .m-editor .m-top .m-doc-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.m-app .m-editor .m-top .m-ed-all {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 10px;
+  margin: 0 0 0 var(--m-s1);
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--m-accent) 55%, var(--m-line-2)) !important;
+  background: color-mix(in srgb, var(--m-accent) 8%, var(--m-surface)) !important;
+  color: var(--m-accent);
+  font-size: var(--m-t4);
+  white-space: nowrap;
+}
+.m-app .m-editor .m-top .m-ed-save {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 정보 › 받은 파일 기록 */
+.m-app .m-recv-pre {
+  margin: 0 0 var(--m-s2);
+  padding: var(--m-s2);
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--m-sunk);
+  color: var(--m-ink-2);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+  text-align: left;
+}

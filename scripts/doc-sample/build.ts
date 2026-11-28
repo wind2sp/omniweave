@@ -367,11 +367,11 @@ async function build() {
   const docx = exportDocx(final.pages, { assets: final.assets });
   await save(`${OUT_NAME}.docx`, docx);
   const hwpx = exportHwpx(final.pages, final.title, { assets: final.assets });
-  if (!IS_STORE) await save(`${OUT_NAME}.hwpx`, hwpx);
+  await save(`${OUT_NAME}.hwpx`, hwpx);
   const warnings: string[] = [];
   const pdf = await exportPdf(final, final.pages, { onWarning: (w) => warnings.push(w) });
   await save(`${OUT_NAME}.pdf`, pdf);
-  if (IS_STORE) return; // the Store variant needs only the DOCX and the PDF
+  if (IS_STORE) return; // the Store variant needs only the DOCX, the HWPX (the phone's 한글 scene) and the PDF
   for (let i = 0; i < final.pages.length; i++) await save(`page-${i + 1}.png`, await exportPng(final, final.pages[i], 1.5));
 
   // ───────── read the Office files back with our own importers (what survives) ─────────

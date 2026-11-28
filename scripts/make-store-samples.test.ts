@@ -1,8 +1,9 @@
-// Store-screenshot samples per UI language, part 2 of 2 — the slides (PPTX) and image (PSD) scenes.
+// Store-screenshot samples per UI language, part 2 of 2 — the slides (PPTX), spreadsheet (XLSX) and image (PSD) scenes.
 //
 //   OMW_STORE_SAMPLES=1 npx vitest run scripts/make-store-samples.test.ts --dir scripts
 //   (PowerShell: $env:OMW_STORE_SAMPLES=1; npx vitest run scripts/make-store-samples.test.ts --dir scripts)
-//   → qa/samples/store-sample/<lang>/omni-store-slides.pptx, omni-store-layers.psd   (lang = ko, en, ja, zh)
+//   → qa/samples/store-sample/<lang>/omni-store-slides.pptx, omni-store-sheet.xlsx, omni-store-layers.psd
+//     (lang = ko, en, ja, zh)
 //
 // Part 1 (design AI, drawing DXF) is packaging/msix/store_listing/make_store_samples.py; the document/PDF sample is
 // node scripts/make-doc-sample.mjs --store --lang <lang>. packaging/msix/store_listing/make_screenshots.mjs opens them.
@@ -17,6 +18,7 @@ import { newDocument, newImage, newPage, newParagraph, newTable, newText, newVec
 import { ellipseContour, rectContour } from "../src/core/vector";
 import { exportById, formatForExt, type ExportCtx } from "../src/io/formats";
 import { encodePng } from "../src/io/formats/png";
+import { exportXlsx, parseXlsx } from "../src/io/formats/xlsx";
 import { decodePsd } from "../src/io/formats/psd";
 import { writePsd } from "../src/io/formats/psdWrite";
 import { rasterFromRgba } from "../src/io/formats/raster";
@@ -38,6 +40,11 @@ interface SlideText {
   table: string[][];
   layers: [string, string, string, string, string, string];
   psdTitle: string;
+  /** the spreadsheet scene: sheet name, header row (item, three months, total) and four rows of items */
+  sheet: string;
+  sheetHead: [string, string, string, string, string];
+  sheetRows: string[];
+  sheetTotal: string;
 }
 
 const T: Record<Lang, SlideText> = {
@@ -53,6 +60,10 @@ const T: Record<Lang, SlideText> = {
     table: [["지역", "매출(억 원)", "전년 대비"], ["서울", "128", "+12%"], ["부산", "64", "+8%"], ["대전", "37", "+5%"]],
     layers: ["배경", "빨간 사각형", "파란 원", "초록 띠 (숨김)", "노란 삼각형", "보라 격자 (잠금)"],
     psdTitle: "견본 레이어 그림",
+    sheet: "1분기 예산",
+    sheetHead: ["항목", "1월", "2월", "3월", "합계"],
+    sheetRows: ["임대료", "인건비", "광고", "사무용품"],
+    sheetTotal: "합계",
   },
   en: {
     font: "Pretendard",
@@ -66,6 +77,10 @@ const T: Record<Lang, SlideText> = {
     table: [["Region", "Revenue ($M)", "YoY"], ["North", "12.8", "+12%"], ["South", "6.4", "+8%"], ["West", "3.7", "+5%"]],
     layers: ["Background", "Red square", "Blue circle", "Green band (hidden)", "Yellow triangle", "Purple checker (locked)"],
     psdTitle: "Sample layered image",
+    sheet: "Q1 budget",
+    sheetHead: ["Item", "Jan", "Feb", "Mar", "Total"],
+    sheetRows: ["Rent", "Staff", "Ads", "Supplies"],
+    sheetTotal: "Total",
   },
   ja: {
     font: "Yu Gothic",
@@ -79,6 +94,10 @@ const T: Record<Lang, SlideText> = {
     table: [["地域", "売上（百万円）", "前年比"], ["東京", "1,280", "+12%"], ["大阪", "640", "+8%"], ["福岡", "370", "+5%"]],
     layers: ["背景", "赤い四角形", "青い円", "緑の帯（非表示）", "黄色い三角形", "紫のチェック（ロック）"],
     psdTitle: "サンプルのレイヤー画像",
+    sheet: "第1四半期 予算",
+    sheetHead: ["項目", "1月", "2月", "3月", "合計"],
+    sheetRows: ["家賃", "人件費", "広告", "事務用品"],
+    sheetTotal: "合計",
   },
   zh: {
     font: "Microsoft YaHei",
@@ -92,6 +111,10 @@ const T: Record<Lang, SlideText> = {
     table: [["地区", "销售额（百万元）", "同比"], ["华北", "128", "+12%"], ["华东", "64", "+8%"], ["华南", "37", "+5%"]],
     layers: ["背景", "红色方块", "蓝色圆形", "绿色条带（隐藏）", "黄色三角形", "紫色格子（锁定）"],
     psdTitle: "示例分层图像",
+    sheet: "第一季度预算",
+    sheetHead: ["项目", "1月", "2月", "3月", "合计"],
+    sheetRows: ["租金", "人工", "广告", "办公用品"],
+    sheetTotal: "合计",
   },
 };
 
@@ -122,6 +145,30 @@ function barChart(w: number, h: number): Uint8Array {
     const inBar = i >= 0 && i < bars.length && x - bw - i * 2 * bw < bw * 1.2 && y > h - 4 - bars[i] * (h - 20);
     return inBar ? colors[i] : [255, 255, 255, 255];
   });
+}
+
+/** a small budget workbook: numbers in thousands with a #,##0 format, SUM formulas across and down */
+const BUDGET = [
+  [1200, 1200, 1200],
+  [3400, 3400, 3650],
+  [800, 1150, 600],
+  [120, 95, 140],
+];
+function sheet(lang: Lang): Uint8Array {
+  const t = T[lang];
+  const num = (v: number, formula?: string): TableCell => ({ text: String(v), align: "RIGHT", numFmt: "#,##0", ...(formula ? { formula } : {}) });
+  const rows: TableCell[][] = [t.sheetHead.map((h, j) => ({ text: h, bold: true, align: j ? "CENTER" : "LEFT" }) as TableCell)];
+  BUDGET.forEach((r, i) => {
+    const n = i + 2;
+    rows.push([{ text: t.sheetRows[i] }, ...r.map((v) => num(v)), num(r[0] + r[1] + r[2], `SUM(B${n}:D${n})`)]);
+  });
+  const last = BUDGET.length + 1;
+  const col = (j: number) => BUDGET.reduce((a, r) => a + r[j], 0);
+  rows.push([{ text: t.sheetTotal, bold: true }, ...[0, 1, 2].map((j) => ({ ...num(col(j), `SUM(${"BCD"[j]}2:${"BCD"[j]}${last})`), bold: true })), { ...num(col(0) + col(1) + col(2), `SUM(E2:E${last})`), bold: true }]);
+  const page = newPage("DOCUMENT");
+  page.source = { format: "xlsx", name: "omni-store-sheet.xlsx" };
+  page.nodes.push(newTable(rows, [84, 60, 60, 60, 66], t.sheet));
+  return exportXlsx([page]);
 }
 
 function textNode(text: string, x: number, y: number, width: number, run: Partial<TextRun>): TextNode {
@@ -195,15 +242,20 @@ async function layers(lang: Lang): Promise<{ bytes: Uint8Array; names: string[] 
   return { bytes: res.bytes, names: spec.map((l) => l.name) };
 }
 
-describe("Store samples (slides, layers)", () => {
+describe("Store samples (slides, sheet, layers)", () => {
   for (const lang of LANGS)
-    it(`${lang}: PPTX and PSD written by Omniweave and read back`, async () => {
+    it(`${lang}: PPTX, XLSX and PSD written by Omniweave and read back`, async () => {
       (globalThis as any).DOMParser = DOMParser;
       const pptx = await slides(lang);
       const opened = await formatForExt("pptx")!.open!({ name: "omni-store-slides.pptx", path: null, bytes: pptx }, { confirm: () => true });
       expect(opened.pages!.length).toBe(3);
       const texts = opened.pages!.flatMap((p) => p.nodes.flatMap((n) => (n.type === "TEXT" ? n.paragraphs.map((q) => q.runs.map((r) => r.text).join("")) : [])));
       expect(texts).toContain(T[lang].s1Title);
+      const xlsx = sheet(lang);
+      const book = parseXlsx(xlsx);
+      expect(book[0].name).toBe(T[lang].sheet);
+      expect(book[0].rows[1][4].formula).toBe("SUM(B2:D2)");
+      expect(book[0].rows[5][0].text).toBe(T[lang].sheetTotal);
       const psd = await layers(lang);
       const img = decodePsd(psd.bytes);
       expect(img.layers.filter((l) => l.kind === "pixel").map((l) => l.name)).toEqual(psd.names);
@@ -212,6 +264,7 @@ describe("Store samples (slides, layers)", () => {
         const dir = `qa/samples/store-sample/${lang}`;
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(`${dir}/omni-store-slides.pptx`, pptx);
+        fs.writeFileSync(`${dir}/omni-store-sheet.xlsx`, xlsx);
         fs.writeFileSync(`${dir}/omni-store-layers.psd`, psd.bytes);
       }
     }, 120_000);

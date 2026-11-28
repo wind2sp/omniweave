@@ -120,8 +120,15 @@ describe("phone: every format the PC program opens", () => {
     expect(readFileSync("package.json", "utf8")).toMatch(/"build:mobile": "[^"]*ocr-models\.mjs/);
     expect(readFileSync("src-tauri/src/lib.rs", "utf8")).toContain("mobile::print_staged");
     expect(readFileSync("src-tauri/gen/android/app/src/main/java/app/omniweave/studio/SharePlugin.kt", "utf8")).toContain("PrintManager");
-    const assoc = JSON.parse(readFileSync("src-tauri/tauri.android.conf.json", "utf8")).bundle.fileAssociations.flatMap((a: { ext: string[] }) => a.ext);
-    for (const e of ["hwp", "doc", "xls", "ppt", "csv", "epub"]) expect(assoc).toContain(e);
+    // the types other apps hand over are on OpenActivity (AndroidManifest.xml), not generated from the Tauri config:
+    // a filter on MainActivity let a caller's FLAG_ACTIVITY_CLEAR_TASK re-create it (OpenActivity.kt)
+    const manifest = readFileSync("src-tauri/gen/android/app/src/main/AndroidManifest.xml", "utf8");
+    const main = manifest.slice(manifest.indexOf('android:name=".MainActivity"'), manifest.indexOf('android:name=".OpenActivity"'));
+    expect(main).not.toContain("android.intent.action.VIEW");
+    const open = manifest.slice(manifest.indexOf('android:name=".OpenActivity"'));
+    const assoc = [...open.matchAll(/pathPattern="[^"]*\.([a-z0-9]+)"/g)].map((m) => m[1]);
+    for (const e of ["hwp", "doc", "xls", "ppt", "csv", "epub", "png", "jpg", "pdf", "hwpx", "omw"]) expect(assoc).toContain(e);
+    expect(JSON.parse(readFileSync("src-tauri/tauri.android.conf.json", "utf8")).bundle.fileAssociations).toEqual([]);
   });
 });
 

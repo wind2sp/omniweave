@@ -59,7 +59,7 @@ import { MODE_ICON, MODES, setWorkMode } from "./shell/ModeSwitch";
 import { kbdFor } from "./keymap";
 import { closeMasterView, enterMasterView, startShow } from "./slideActions";
 import { copyObjFormat, eyedropFill, objPaintable, pasteObjFormat } from "./slidePainter";
-import { setSpellOn, spellAvailable, useSpell } from "./spell";
+import { setSpellOn, spellAvailable, spellIsWeb, useSpell } from "./spell";
 import { textTargetNow } from "./shell/Ribbon";
 import { copyFormat, pasteFormat, stepFontSize, toggleBrush, usePainter } from "./formatPainter";
 import { updateToc } from "./docExtrasUi";
@@ -160,11 +160,11 @@ async function pasteTextOnly() {
   }
 }
 
-/** Spelling (Word F7, 한글 F8): turn on the Windows checker's red underlines — the desktop app has one, a browser not. */
+/** Spelling (Word F7, 한글 F8): turn on the checker's red underlines (Windows' in the desktop app, Hunspell in the web build). */
 function spellingNow() {
   if (!spellAvailable()) return S().notify(t("spell.web"));
   if (!useSpell.getState().on) setSpellOn(true);
-  S().notify(t("spell.using"));
+  S().notify(t(spellIsWeb() ? "spell.usingWeb" : "spell.using"));
 }
 
 /** The layers panel (Photoshop / Illustrator F7): the left dock's 레이어 tab, or the dock away when it shows already. */

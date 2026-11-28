@@ -83,6 +83,15 @@ print('wrote assets/tauri.conf.json')
 "@
 $py | & $python -I -
 
+# the app's version for Play (app/build.gradle.kts reads app/tauri.properties; without it Gradle used 1 / "1.0"):
+# versionName = tauri.conf.json version, versionCode = major*1000000 + minor*1000 + patch (as tauri computes it)
+# (Windows PowerShell 5.1's ConvertFrom-Json rejects this file, so the version line is read directly)
+$v = ([regex]::Match((Get-Content (Join-Path $root 'src-tauri/tauri.conf.json') -Raw), '"version"\s*:\s*"([^"]+)"')).Groups[1].Value
+if ($v -match '^(\d+)\.(\d+)\.(\d+)') {
+  $code = [int]$Matches[1] * 1000000 + [int]$Matches[2] * 1000 + [int]$Matches[3]
+  Set-Content -Path (Join-Path $android 'app/tauri.properties') -Encoding ascii -Value @("tauri.android.versionName=$v", "tauri.android.versionCode=$code")
+  "version $v ($code)"
+}
 # 3) Gradle without the Rust tasks
 Set-Location $android
 $skip = @()

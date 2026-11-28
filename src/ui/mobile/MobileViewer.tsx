@@ -10,7 +10,7 @@ import { t, useT } from "../../i18n";
 import { formatBytes } from "../../io/tools/pdfTools";
 import type { OmwDocument, Page } from "../../core/types";
 import type { MobileDoc } from "./MobileApp";
-import { extOf, openPages, openPdf, releaseEngineMemory, rememberPassword, viewKind, type PagesView } from "./openDoc";
+import { extOf, openPages, openPdf, pdfPassword, releaseEngineMemory, rememberPassword, viewKind, type PagesView } from "./openDoc";
 import { ask } from "./prompt";
 import { MarkupEditor } from "./markup";
 import { useBackClose } from "./back";
@@ -18,6 +18,7 @@ import { Icon, kindOf, type IconName } from "./icons";
 import { updateRecent } from "./recent";
 import { PhotoCrop } from "./photoCrop";
 import { PhotoMatte } from "./photoMatte";
+import { PdfPages } from "./pdfPages";
 
 interface Props {
   doc: MobileDoc;
@@ -31,6 +32,10 @@ interface Props {
   /** a new file made here (marked-up PDF, a document turned into PDF): shown next, the original stays as it was */
   onResult: (d: MobileDoc) => void;
   say: (msg: string) => void;
+  /** the file is on the screen (its first page drawn from the file, the picture decoded): it may go on the recent list */
+  onOpened?: () => void;
+  /** the file could not be shown (the error stays on the screen): it must not go on the recent list */
+  onFailed?: (why: string) => void;
 }
 
 type PdfDoc = Awaited<ReturnType<typeof openPdf>>;
@@ -156,7 +161,7 @@ function pagesSource(view: PagesView): PageSource {
   };
 }
 
-export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onResult, say }: Props) {
+export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onResult, say, onOpened, onFailed }: Props) {
   const tr = useT();
   const kind = viewKind(doc.name);
   const [zoom, setZoom] = useState(1);
@@ -179,9 +184,33 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
   const [more, setMore] = useState(false);
   const [cropping, setCropping] = useState(false);
   const [matting, setMatting] = useState(false);
+  /** 쪽 정리 on the phone (a PDF): turn · delete · move · blank · extract · split */
+  const [organizing, setOrganizing] = useState(false);
+  /** 'PDF로' at work: the screen is covered (its 새로 저장 would save the document itself, not the PDF being made) */
+  const [converting, setConverting] = useState(false);
   /** 글자만 크게 보기: a document's text as one column of large type (no zooming on a printed page) */
   const [reading, setReading] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  /** onOpened / onFailed said once */
+  const told = useRef(false);
+  const tell = useRef({ onOpened, onFailed });
+  tell.current = { onOpened, onFailed };
+  useEffect(() => {
+    if (told.current) return;
+    if (error) {
+      told.current = true;
+      tell.current.onFailed?.(error);
+    } else if (source || kind === "media" || kind === "other") {
+      told.current = true;
+      tell.current.onOpened?.();
+    }
+  }, [error, source, kind]);
+  const imageShown = useCallback(() => {
+    if (told.current) return;
+    told.current = true;
+    tell.current.onOpened?.();
+  }, []);
+  const imageFailed = useCallback(() => setError(t("mobile.open.badImage")), []);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
 
@@ -230,6 +259,10 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
     if (intentDone.current) return;
     if (doc.intent === "sign" && source?.pdf) (intentDone.current = true), setMarkup(true);
     if (doc.intent === "toPdf" && pagesView) (intentDone.current = true), void toPdf();
+    // the home screen's 문서 고치기: shown first (a password asked here), then the editor over it, as its 고치기 would
+    if (doc.intent === "edit" && onEdit && (source || pagesView)) (intentDone.current = true), onEdit();
+    // the home screen's 사진 배경 지우기: the photo screen's 배경 지우기 at once
+    if (doc.intent === "cutout" && kind === "image") (intentDone.current = true), setMatting(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, pagesView]);
 
@@ -314,8 +347,15 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
     };
   }, [source]);
 
+  /** the page counter follows the pages in view — except right after a jump: the last page, shorter than the
+   *  screen, never reaches the top, and the page above it (also half in view) took the counter ('3 / 4쪽' after 4) */
+  const jumpedAt = useRef(0);
+  const seen = useCallback((n: number) => {
+    if (Date.now() - jumpedAt.current > 800) setCurrent(n);
+  }, []);
   const goTo = useCallback((n: number) => {
     const el = scroller.current?.querySelector<HTMLElement>(`[data-page="${n}"]`);
+    jumpedAt.current = Date.now();
     el?.scrollIntoView({ block: "start" });
     setCurrent(n);
   }, []);
@@ -359,13 +399,15 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
 
   const toPdf = async () => {
     if (!pagesView) return;
+    setConverting(true);
     try {
-      say(tr("mobile.working"));
       const { exportPdf } = await import("../../io/export");
       const bytes = await exportPdf(pagesView.doc, pagesView.pages);
       onResult({ name: doc.name.replace(/\.[^.]+$/, "") + ".pdf", bytes, origin: "result" });
     } catch (e: any) {
       say(tr("mobile.failed", { error: e?.message ?? String(e) }));
+    } finally {
+      setConverting(false);
     }
   };
 
@@ -389,6 +431,21 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
           // the copy is protected with the same password: its viewer is told, it does not ask again
           if (password != null) rememberPassword(bytes, password);
           onResult({ name: stem + (signed ? tr("mobile.signedSuffix") : tr("mobile.markedSuffix")) + ".pdf", bytes, origin: "result" });
+        }}
+        say={say}
+      />
+    );
+
+  if (organizing && source?.pdf)
+    return (
+      <PdfPages
+        doc={doc}
+        pdf={source.pdf}
+        onCancel={() => setOrganizing(false)}
+        onDone={(d) => {
+          setOrganizing(false);
+          if (pdfPassword(source.pdf!) != null && /.pdf$/i.test(d.name)) rememberPassword(d.bytes, pdfPassword(source.pdf!)!);
+          onResult(d);
         }}
         say={say}
       />
@@ -507,9 +564,9 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
           )}
           {source &&
             Array.from({ length: source.count }, (_, i) => (
-              <PageView key={i} source={source} index={i} zoom={zoom} tick={sizeTick} onSeen={setCurrent} rects={marks.find((m) => m.page === i + 1)?.rects} />
+              <PageView key={i} source={source} index={i} zoom={zoom} tick={sizeTick} onSeen={seen} rects={marks.find((m) => m.page === i + 1)?.rects} />
             ))}
-          {kind === "image" && <ImageView bytes={doc.bytes} name={doc.name} />}
+          {kind === "image" && !error && <ImageView bytes={doc.bytes} name={doc.name} onLoad={imageShown} onError={imageFailed} />}
           {kind === "media" && <MediaView bytes={doc.bytes} name={doc.name} />}
           {kind === "other" && (
             <div className="m-state">
@@ -529,7 +586,20 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
         </div>
       </div>
       {source && (
-        <button className="m-pageno" onClick={() => void jump()} aria-label={tr("mobile.goToPage")}>
+        // acts when the finger lifts: on Android the click came ~300 ms later (double-tap wait) and landed on the page
+        // canvas under it, so the page-number box never opened; onClick stays for keyboard / accessibility (detail 0)
+        <button
+          className="m-pageno"
+          onPointerUp={(e) => {
+            if (e.pointerType === "mouse") return;
+            e.preventDefault();
+            void jump();
+          }}
+          onClick={(e) => {
+            if (e.detail === 0 || (e.nativeEvent as PointerEvent).pointerType === "mouse") void jump();
+          }}
+          aria-label={tr("mobile.goToPage")}
+        >
           {tr("mobile.page", { page: current, total: source.count })}
         </button>
       )}
@@ -609,6 +679,12 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
           </button>
         )}
       </nav>
+      {converting && (
+        <div className="m-busy" role="status">
+          <i />
+          {tr("mobile.working")}
+        </div>
+      )}
       {more && onDesk && (
         <div className="m-sheet-scrim" onClick={() => setMore(false)}>
           <div className="m-sheet m-more" role="dialog" aria-modal="true" aria-label={tr("mobile.desk.more")} onClick={(e) => e.stopPropagation()}>
@@ -621,6 +697,8 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
                   className="m-row m-more-row"
                   onClick={() => {
                     setMore(false);
+                    // a PDF's pages are organized on the phone itself (big page pictures, fingers); the rest on the PC screen
+                    if (x.cmd === "page.organizer" && kind === "pdf" && source?.pdf) return setOrganizing(true);
                     onDesk(x.cmd || undefined);
                   }}
                 >
@@ -707,10 +785,26 @@ export const VIEWER_MORE: { cmd: string; icon: IconName; label: string; pdfOnly?
   { cmd: "tools.commandSearch", icon: "search", label: "mobile.desk.cmdSearch" },
 ];
 
-function ImageView({ bytes, name }: { bytes: Uint8Array; name: string }) {
-  const url = useMemo(() => URL.createObjectURL(new Blob([bytes as BlobPart])), [bytes]);
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
-  return <img className="m-image" src={url} alt={name} />;
+/** A picture as it is. Its object URL is made in the effect that revokes it (a URL made in useMemo was revoked by
+ *  React's development double run of effects and never made again: a broken picture). A picture the WebView cannot
+ *  decode says so (onError) instead of leaving an empty screen. */
+function ImageView({ bytes, name, onLoad, onError }: { bytes: Uint8Array; name: string; onLoad?: () => void; onError?: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const u = URL.createObjectURL(new Blob([bytes as BlobPart], { type: sniffImageMime(bytes) }));
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [bytes]);
+  return url ? <img className="m-image" src={url} alt={name} onLoad={onLoad} onError={onError} /> : null;
+}
+
+/** the picture's type from its first bytes (a Blob without a type is still decoded, but the type helps old WebViews) */
+function sniffImageMime(b: Uint8Array): string {
+  if (b[0] === 0x89 && b[1] === 0x50) return "image/png";
+  if (b[0] === 0xff && b[1] === 0xd8) return "image/jpeg";
+  if (b[0] === 0x47 && b[1] === 0x49) return "image/gif";
+  if (b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
+  return "";
 }
 
 function PageView({ source, index, zoom, tick, onSeen, rects }: { source: PageSource; index: number; zoom: number; tick: number; onSeen: (n: number) => void; rects?: { x: number; y: number; w: number; h: number }[] }) {

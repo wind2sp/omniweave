@@ -406,3 +406,40 @@
   font-size: 11px;
   color: #333;
 }
+/* a cell's commands (SheetEdit): groups of large buttons, two to a row */
+.m-ed-cellmenu {
+  flex: 0 0 auto;
+}
+.m-ed-cellgroup + .m-ed-cellgroup {
+  margin-top: 12px;
+}
+.m-ed-cellbtns {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.m-ed-cellbtns .m-tool {
+  justify-content: center;
+  min-height: 48px;
+  font-size: 15px;
+}
+/* the slide list: a hidden slide is dimmed, the last tile adds a slide */
+.m-ed-slide.hidden img {
+  opacity: 0.45;
+}
+.m-ed-slide-add {
+  flex: 0 0 auto;
+  border-radius: 6px;
+  background: none;
+  padding: 0;
+  width: 56px;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--line) !important;
+  color: var(--m-accent, #3b82f6);
+}
+.m-ed-cellbtns .m-tool:disabled {
+  opacity: 0.45;
+}

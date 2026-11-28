@@ -21,6 +21,25 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <!-- tauri-file-associations. AUTO-GENERATED. DO NOT REMOVE. -->
+            <!-- tauri-file-associations. AUTO-GENERATED. DO NOT REMOVE. -->
+        </activity>
+
+        <!-- Omniweave: files from other apps ("Open with" ACTION_VIEW, "Share" ACTION_SEND) come in here, not to
+             MainActivity. A caller that starts the viewer with FLAG_ACTIVITY_CLEAR_TASK (most likely Samsung's screenshot thumbnail,
+             2026-11-28) made Android finish the running MainActivity and create a new one in the same process, which the
+             Tauri runtime cannot do (native crash "pthread_mutex_lock called on a destroyed mutex" on the emulator, an
+             empty screen on a Galaxy). This activity has no window, takes the intent in its own task and hands it to
+             MainActivity without those flags (onNewIntent when it runs), passing the read grant on (OpenActivity.kt).
+             The types are kept here by hand: tauri.android.conf.json has no fileAssociations, so the Tauri build no
+             longer puts these filters on MainActivity (the AUTO-GENERATED block above stays empty). -->
+        <activity
+            android:name=".OpenActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="app.omniweave.studio.open"
+            android:launchMode="standard"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -300,8 +319,6 @@
                 <data android:mimeType="application/x-omniweave" />
                 <data android:pathPattern=".*\\.omw" />
             </intent-filter>
-            
-            <!-- tauri-file-associations. AUTO-GENERATED. DO NOT REMOVE. -->
         </activity>
 
         <provider

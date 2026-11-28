@@ -9,5 +9,8 @@
   "spell.noSuggestions": "(No suggestions)",
   "spell.ignoreAll": "Ignore All",
   "spell.addToDictionary": "Add to Dictionary",
-  "spell.hist.replace": "Correct spelling"
+  "spell.hist.replace": "Correct spelling",
+  "spell.toggleTipWeb": "When you pause typing, misspelled words get a red wavy underline. It shows on screen only and never goes into saved, printed or exported files. English (US) and Korean are checked; the Korean dictionary is downloaded the first time it is needed.",
+  "spell.usingWeb": "Spell checking on (English and Korean dictionaries)",
+  "spell.missingWeb": "The browser version cannot check: {langs}. It checks English (US) and Korean; the Korean dictionary needs an internet connection to download."
 }

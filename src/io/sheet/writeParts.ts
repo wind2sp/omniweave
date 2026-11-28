@@ -7,6 +7,7 @@
 import type { SheetCond, SheetCondRule, SheetData, SheetLink, SheetPrint, SheetProtect, SheetValidation } from "../../core/sheetTypes";
 import { childrenOf, rootOf } from "../officesurgeon/scan";
 import { esc } from "../xml";
+import { excelSplitYTwips, screenDpi } from "./excelScreen";
 import { addr, colLetters, parseRange } from "./formula";
 import { PROTECT_KEYS } from "./readExtra";
 
@@ -403,16 +404,18 @@ export function workbookParts(wb: string, sheets: SheetData[], orig: { sheets: S
 
 /**
  * 창 나누기 as Excel writes it: the panes' sizes in twips (1/20 pt) from the sheet's top-left including the headings,
- * the bottom-right pane's first cell, state="split".
+ * the bottom-right pane's first cell, state="split". The height is in the rows of an Excel on this screen
+ * (io/sheet/excelScreen.ts: at 125 % 맑은 고딕 11 rows are 17.4 pt, not 16.5), so Excel splits on the same row;
+ * `dpi` = the screen's (96 in tests and without a window).
  */
-export function splitPaneXml(px: string, sh: SheetData): string {
+export function splitPaneXml(px: string, sh: SheetData, dpi = screenDpi()): string {
   const sp = sh.split!;
   const twip = (pxv: number) => Math.round(pxv * 15);
-  let h = 0, w = 0;
-  for (let r = sp.top; r < sp.top + sp.rows; r++) h += sh.hiddenRows?.includes(r) ? 0 : sh.rowH[r] ?? sh.defRowH;
+  let w = 0;
   for (let c = sp.left; c < sp.left + sp.cols; c++) w += sh.hiddenCols?.includes(c) ? 0 : sh.colW[c] ?? sh.defColW;
-  // the headings Excel counts in: a row as tall as the default row, a column 22.2 pt wide (measured in Excel)
-  const ySplit = sp.rows ? twip(h + sh.defRowH) : 0, xSplit = sp.cols ? twip(w + 29.6) : 0;
+  // the headings Excel counts in: a row as tall as Excel's default row (excelSplitYTwips), a column 22.2 pt wide
+  // (measured in Excel)
+  const ySplit = sp.rows ? excelSplitYTwips(sh, sp.top, sp.rows, dpi) : 0, xSplit = sp.cols ? twip(w + 29.6) : 0;
   const tl = addr(sp.rows ? sp.row ?? sp.top + sp.rows : 0, sp.cols ? sp.col ?? sp.left + sp.cols : 0);
   const active = sp.rows && sp.cols ? "bottomRight" : sp.rows ? "bottomLeft" : "topRight";
   return `<${px}pane${xSplit ? ` xSplit="${xSplit}"` : ""}${ySplit ? ` ySplit="${ySplit}"` : ""} topLeftCell="${tl}" activePane="${active}" state="split"/>`;

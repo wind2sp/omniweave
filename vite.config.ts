@@ -118,12 +118,18 @@ export function mobileTrim(): Plugin {
   };
 }
 
+/** this build is `tauri build` / `tauri dev` (Tauri sets TAURI_ENV_PLATFORM for its before-build command) */
+const tauriBuild = () => !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TAURI_ENV_PLATFORM;
+
 export default defineConfig(({ mode }: { mode: string }) => {
   const mobile = mode === "mobile";
   return {
     // relative asset paths: the same build runs in Tauri, at a site root, or under /app/ (browser demo)
     base: "./",
-    define: { __OMW_MOBILE__: JSON.stringify(mobile) },
+    // __OMW_WEB_SPELL__: the browser's spelling checker (ui/spellWeb.ts) only in a build for the browser — `tauri build`
+    // (desktop, Android: TAURI_ENV_PLATFORM set for its beforeBuildCommand) and the phone build leave it and its
+    // dictionaries out (they use the system's checker), so the installer carries none of it
+    define: { __OMW_MOBILE__: JSON.stringify(mobile), __OMW_WEB_SPELL__: JSON.stringify(!mobile && !tauriBuild()) },
     plugins: [react(), sharedWorkers(), sniffGuard(), ...(mobile ? [mobileTrim()] : [webVersion(PKG_VERSION), webPwa()])],
     clearScreen: false,
     server: { port: 5199, strictPort: true },

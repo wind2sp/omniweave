@@ -30,7 +30,7 @@ import { ContextArea, FONTS, ToolStrip, textTargetNow } from "./Ribbon";
 import { useUI } from "./uiStore";
 import { StyleGallery } from "./StyleDialogs";
 import { t as tr, useLang, useT } from "../../i18n";
-import { setSpellOn, spellAvailable, useSpell } from "../spell";
+import { setSpellOn, spellAvailable, spellIsWeb, useSpell } from "../spell";
 import { SpellStatus } from "./SpellStatus";
 import { resolveDoc, resolveHere, setTrackingNow, startComment, useReview } from "../reviewActions";
 
@@ -461,7 +461,7 @@ function ReviewPanel() {
   return (
     <div className="rpanel">
       <Group label={t("spell.group")}>
-        <BigBtn icon="check" label={t("spell.toggle")} tip={can ? t("spell.toggleTip") : t("spell.web")} on={can && on} disabled={!can} onClick={() => setSpellOn(!on)} />
+        <BigBtn icon="check" label={t("spell.toggle")} tip={can ? t(spellIsWeb() ? "spell.toggleTipWeb" : "spell.toggleTip") : t("spell.web")} on={can && on} disabled={!can} onClick={() => setSpellOn(!on)} />
       </Group>
       <Group label={t("doccompare.group")}>
         <CmdBig id="text.wordCount" icon="text" label={t("doccompare.wordCount")} kbd="Ctrl+Shift+G" />

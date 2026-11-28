@@ -4,7 +4,7 @@
 // editor (ui/App) is not part of this build. Every file is processed on the phone; nothing is uploaded and the app
 // has no network permission.
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DICTS, LANGS, useLang, useT, t, type Lang } from "../../i18n";
 import { isTauri, openFiles, type OpenedFile } from "../../io/platform";
 import { desktopSiteZoom, switchLayout } from "../../web/phone";
@@ -12,6 +12,7 @@ import { setPasswordAsker } from "../../io/crypto/session";
 import { compressPdf, formatBytes, imagesToPdf, mergePdfs } from "../../io/tools/pdfTools";
 import { canvasRecompressor, compressImage, pdfToJpgs, sniffMime, toJpg, zipFiles } from "../../io/tools/imageTools";
 import { addRecent, clearRecent, expireRecent, fingerprint, loadRecent, removeRecent, type RecentItem } from "./recent";
+import { droppedFile, pendingRecent, readHandedOver, uriSource, type PendingRecent } from "./received";
 import { Icon, KindIcon, kindOf, type IconName, type Kind } from "./icons";
 import { MobileViewer } from "./MobileViewer";
 import { persistUri, saveCopy, shareFile } from "./nativeFiles";
@@ -51,8 +52,8 @@ export interface MobileDoc {
   key?: number;
   /** where it was read from (Android content:// URI, desktop path) — for saving over it */
   path?: string | null;
-  /** opened for one job from the home screen: sign it, or make a PDF of it */
-  intent?: "sign" | "toPdf";
+  /** opened for one job from the home screen: sign it, make a PDF of it, edit it, or cut its background out */
+  intent?: "sign" | "toPdf" | "edit" | "cutout";
 }
 
 let docSeq = 0;
@@ -134,17 +135,26 @@ function extLabel(name: string): string {
   return ext && ext !== name.toLowerCase() ? ext.toUpperCase().slice(0, 4) : "FILE";
 }
 
-/** the eight formats this app opens and edits, under 열기 */
-const FORMATS: { kind: Kind; ext: string; exts: string[] }[] = [
-  { kind: "doc", ext: "DOCX", exts: ["docx", "doc", "odt", "rtf"] },
-  { kind: "doc", ext: "HWPX", exts: ["hwpx", "hwp"] },
-  { kind: "sheet", ext: "XLSX", exts: ["xlsx", "xls", "csv", "ods"] },
-  { kind: "slide", ext: "PPTX", exts: ["pptx", "ppt", "odp"] },
+/** the eight formats this app opens and edits: the home screen's "열 수 있는 형식" strip. Each badge picks only the
+ *  format it names (and that format's own variant: macro XLSX, large-document PSB) — "PSD" no longer offers JPG / PNG,
+ *  nor "AI" SVG; every other format is under 파일 열기. */
+// 열 수 있는 주요 형식: eleven badges and 기타 (= 파일 열기, every format) in two rows of six — the office families by their short names (each picks the old and
+// the new file of that family), then the drawing / design / CAD files few phone apps open
+export const FORMATS: { kind: Kind; ext: string; exts: string[] }[] = [
+  { kind: "doc", ext: "DOC", exts: ["doc", "docx"] },
+  { kind: "doc", ext: "HWP", exts: ["hwp", "hwpx"] },
+  { kind: "sheet", ext: "XLS", exts: ["xls", "xlsx", "xlsm", "csv"] },
+  { kind: "slide", ext: "PPT", exts: ["ppt", "pptx"] },
   { kind: "pdf", ext: "PDF", exts: ["pdf"] },
-  { kind: "photo", ext: "PSD", exts: ["psd", "psb", "png", "jpg", "jpeg", "webp"] },
-  { kind: "design", ext: "AI", exts: ["ai", "svg", "eps"] },
-  { kind: "cad", ext: "DXF", exts: ["dxf", "dwg"] },
+  { kind: "photo", ext: "PSD", exts: ["psd", "psb"] },
+  { kind: "design", ext: "AI", exts: ["ai"] },
+  { kind: "design", ext: "SVG", exts: ["svg"] },
+  { kind: "cad", ext: "DWG", exts: ["dwg"] },
+  { kind: "cad", ext: "DXF", exts: ["dxf"] },
+  { kind: "photo", ext: "JPG", exts: ["jpg", "jpeg"] },
 ];
+/** the home screen's 문서 고치기: the documents, sheets and slides the phone editor edits (canEdit) */
+const EDIT_DOCS = [{ name: "Documents", extensions: ["docx", "hwpx", "xlsx", "xlsm", "csv", "pptx"] }];
 
 /** 열기 → 고치기 → 원래 형식으로: the three threads of the logo, lit as far as the file came (0: how it works) */
 function Thread({ step }: { step: 0 | 1 | 2 | 3 }) {
@@ -203,6 +213,78 @@ function applyTheme(theme: Theme) {
  *  screen keeps no recent list at all. */
 const KEEPS_RECENT = isTauri;
 const RECENT_COPIES_DB = "omniweave-recent-files";
+
+/** A file that broke the viewer or editor while it was being drawn: a message in Korean (the UI language) and the way
+ *  back, instead of the whole page going blank (React unmounts everything on an error nobody catches). */
+class OpenGuard extends Component<{ name: string; onBack: () => void; children: ReactNode }, { error: string | null }> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError(e: unknown) {
+    return { error: (e as Error)?.message ?? String(e) };
+  }
+  componentDidCatch(e: unknown) {
+    console.error("[omw] the file could not be shown", e);
+  }
+  render() {
+    if (this.state.error === null) return this.props.children;
+    return <OpenFailed name={this.props.name} error={this.state.error} onBack={this.props.onBack} />;
+  }
+}
+
+function OpenFailed({ name, error, onBack }: { name: string; error: string; onBack: () => void }) {
+  const tr = useT();
+  useBackClose(true, onBack);
+  return (
+    <div className="m-viewer">
+      <header className="m-top m-viewer-top">
+        <button className="m-icon-btn" onClick={onBack} aria-label={tr("mobile.back")}>
+          <Icon name="back" />
+        </button>
+        <h1 className="m-doc-name">{name}</h1>
+      </header>
+      <div className="m-pages">
+        <div className="m-state m-state-error" role="alert">
+          <Icon name="alert" />
+          <b>{tr("mobile.v2.errTitle")}</b>
+          <p>{tr("mobile.open.crashed")}</p>
+          <p className="m-state-detail">{error}</p>
+          <button className="m-btn" onClick={onBack}>
+            {tr("mobile.open.back")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 정보 › 받은 파일 기록: what other apps handed over lately and how reading it went (OpenActivity.kt + the shell's own
+ *  lines, mobile.rs received_log) — a file that did not open can be told by one screenshot. No file names or paths. */
+function ReceivedLog() {
+  const tr = useT();
+  const [log, setLog] = useState<string | null>(null);
+  const load = () =>
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke<string>("received_log"))
+      .then((s) => setLog(s.trim() || tr("mobile.recv.none")))
+      .catch((e) => setLog(String(e)));
+  return (
+    <section className="m-settings m-recv-log" aria-label={tr("mobile.recv.log")}>
+      <div className="m-set-row">
+        <span>{tr("mobile.recv.log")}</span>
+        <button className="m-btn" onClick={load}>
+          {tr(log === null ? "mobile.recv.show" : "mobile.recv.refresh")}
+        </button>
+      </div>
+      {log !== null && (
+        <>
+          <pre className="m-recv-pre">{log}</pre>
+          <button className="m-btn" onClick={() => void navigator.clipboard?.writeText(log).catch(() => {})}>
+            {tr("mobile.recv.copy")}
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
 
 export function MobileApp() {
   const tr = useT();
@@ -310,15 +392,31 @@ export function MobileApp() {
     window.setTimeout(() => setToast((m) => (m === msg ? null : m)), 3500);
   }, []);
 
+  /** the file just handed to the viewer / editor: on the recent list only once it is on the screen (a file that
+   *  failed to open — an empty screen on a phone, 2026-11-28 — was listed all the same) */
+  const toRecent = useRef<PendingRecent | null>(null);
+  /** how a file handed over by another app ended (shown / not), for the 정보 screen's record */
+  const noteShown = (key: number, what: string) => {
+    if (!isTauri || toRecent.current?.key !== key || !/^content:/.test(toRecent.current.item.path ?? "")) return;
+    void import("@tauri-apps/api/core").then(({ invoke }) => invoke("received_note", { line: `${new Date().toLocaleTimeString()} ${what}` })).catch(() => {});
+  };
+  const opened = useCallback((key: number) => {
+    noteShown(key, "shown");
+    const p = toRecent.current;
+    if (!p || p.key !== key) return;
+    toRecent.current = null;
+    setRecent(addRecent(p.item));
+    void persistUri(p.item.path);
+  }, []);
+  const failed = useCallback((key: number, why = "") => {
+    noteShown(key, "not shown " + why.slice(0, 80));
+    if (toRecent.current?.key === key) toRecent.current = null;
+  }, []);
+
   const show = useCallback((d: MobileDoc, path: string | null = null) => {
     d = { ...d, name: nameWithExt(d.name, d.bytes) };
-    if (d.origin !== "result") {
-      if (KEEPS_RECENT) {
-        setRecent(addRecent({ name: d.name, size: d.bytes.length, path, at: Date.now(), fp: fingerprint(d.bytes) }));
-        void persistUri(path);
-      }
-    }
     const shown = { ...d, path: d.path ?? path, key: ++docSeq };
+    toRecent.current = pendingRecent(KEEPS_RECENT, shown.key, d, path, fingerprint);
     setEditing(null);
     if (EDITOR_ONLY_EXTS.includes(d.name.toLowerCase().split(".").pop() ?? "")) {
       setDoc(null);
@@ -350,12 +448,28 @@ export function MobileApp() {
       if (!urls.length) return;
       const { readFile } = await import("@tauri-apps/plugin-fs");
       const { displayName } = await import("../../io/platform");
+      const note = (line: string) => void invoke("received_note", { line: `${new Date().toLocaleTimeString()} ${line}` }).catch(() => {});
       for (const u of urls) {
+        /** the reason it could not be read: told after the busy cover is gone */
+        let failedCode: string | null = null;
         await run(tr("mobile.working"), async () => {
-          const bytes = await readFile(u);
+          // (a screenshot handed over the moment it was taken may not be readable yet: tried again for ~5 s)
+          const r = await readHandedOver(() => readFile(u));
+          note(`read ${uriSource(u)} ${r.bytes ? r.bytes.length + "B" : r.code + " " + (r.error ?? "")} tries=${r.attempts} ${r.ms}ms`);
+          if (!r.bytes) {
+            failedCode = `${r.code} · ${uriSource(u).replace("content://", "")}`;
+            return;
+          }
           const name = (await invoke<string | null>("content_name", { uri: u }).catch(() => null)) || displayName(u);
-          show({ name, bytes, origin: "received" }, u);
+          show({ name, bytes: r.bytes, origin: "received" }, u);
         });
+        if (failedCode) {
+          // a message that stays, with the reason as a short code (the 정보 screen has the record): never an empty
+          // screen; 확인 leads to the home screen
+          await ask({ title: tr("mobile.recv.failTitle"), message: tr("mobile.recv.failMsg", { code: failedCode }), choices: [{ label: tr("mobile.ok"), value: "ok" }], noCancel: true });
+          // (a file open or being edited before stays as it was: nothing of it is lost)
+          setTab("home");
+        }
       }
     };
     void take();
@@ -386,6 +500,29 @@ export function MobileApp() {
     // once, at start-up
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // a file dropped on the phone web screen (a tablet with a mouse, a PC browser in phone width): opened like a picked
+  // one — without this the browser itself opened the dropped picture in place of the app
+  useEffect(() => {
+    // (the PC feature screen has its own drop)
+    if (isTauri || desk) return;
+    const over = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      if (!e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      const f = droppedFile(e.dataTransfer);
+      if (!f) return;
+      void run(tr("mobile.working"), async () => show({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), origin: "opened" }, null));
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, [run, show, tr, desk]);
 
   // automated checks and store screenshots (scripts/mobile-shots.mjs over WebView debugging, debug builds only):
   // open bytes as if picked, start a scan from a photo. Nothing outside the page can call it in a release build.
@@ -445,6 +582,16 @@ export function MobileApp() {
     docToPdf: async () => {
       const files = await openFiles(DOCS);
       if (files[0]) show({ name: files[0].name, bytes: files[0].bytes, origin: "opened", intent: "toPdf" }, files[0].path);
+    },
+    /** pick a document / sheet / deck, the phone editor over it at once (문서 고치기) */
+    editDoc: async () => {
+      const files = await openFiles(EDIT_DOCS);
+      if (files[0]) show({ name: files[0].name, bytes: files[0].bytes, origin: "opened", intent: "edit" }, files[0].path);
+    },
+    /** pick a photo, the photo screen's 배경 지우기 at once */
+    cutout: async () => {
+      const files = await openFiles(IMAGES);
+      if (files[0]) show({ name: files[0].name, bytes: files[0].bytes, origin: "opened", intent: "cutout" }, files[0].path);
     },
     merge: () =>
       run(tr("mobile.tool.merge"), async () => {
@@ -510,7 +657,9 @@ export function MobileApp() {
       show({ name: `scan_${stamp}.pdf`, bytes, origin: "result" });
     });
 
-  const tools: { id: "merge" | "compress" | "pdfToJpg" | "imagesToPdf" | "shrinkPhotos"; label: string; sub: string; icon: IconName }[] = [
+  const tools: { id: "docToPdf" | "merge" | "compress" | "pdfToJpg" | "imagesToPdf" | "shrinkPhotos"; label: string; sub: string; icon: IconName }[] = [
+    // (문서 → PDF was a home job before the 2026-11-28 home: it lives here now)
+    { id: "docToPdf", label: tr("mobile.v2.job.toPdf"), sub: tr("mobile.v2.job.toPdfSub"), icon: "convert" },
     { id: "merge", label: tr("mobile.tool.merge"), sub: tr("mobile.v2.tool.merge"), icon: "merge" },
     { id: "compress", label: tr("mobile.tool.compress"), sub: tr("mobile.v2.tool.compress"), icon: "compress" },
     { id: "pdfToJpg", label: tr("mobile.tool.pdfToJpg"), sub: tr("mobile.v2.tool.pdfToJpg"), icon: "toImage" },
@@ -587,44 +736,62 @@ export function MobileApp() {
     </div>
   );
 
-  // the first entry of the recent list, with its first page (when the viewer drew it) and whether it was saved back
-  const last = recent[0];
-  const continueCard = last && (
-    <section className="m-continue" aria-label={tr("mobile.v2.continue")}>
-      <h2 className="m-label">{tr("mobile.v2.continue")}</h2>
-      <button className="m-continue-card" onClick={() => void reopen(last)}>
-        <span className={"m-thumb m-k-" + kindOf(last.name)} aria-hidden>
-          {last.thumb ? <img src={last.thumb} alt="" /> : <KindIcon kind={kindOf(last.name)} />}
-        </span>
-        <span className="m-continue-body">
-          <span className={"m-tag m-k-" + kindOf(last.name)}>
-            <i />
-            {extLabel(last.name)}
-          </span>
-          <b>{last.name}</b>
-          <small className={last.saved ? "m-saved" : undefined}>
-            {last.saved && <Icon name="check" />}
-            {last.saved ? tr("mobile.v2.savedSame", { when: whenTime(last.saved) }) : tr("mobile.v2.opened", { when: whenTime(last.at) })}
-          </small>
-        </span>
-        <Icon name="next" className="m-chev" />
-      </button>
-      <Thread step={last.saved ? 3 : 1} />
+  // 이어서 하기 (the Android app only: a phone browser keeps no recent list): the last two files, each with its first
+  // page (when the viewer drew it) and whether it was saved back in its own format; the rest on the 파일 tab
+  const continueList = KEEPS_RECENT && recent.length > 0 && (
+    <section className="m-home-continue" aria-label={tr("mobile.v2.continue")}>
+      <div className="m-label-row">
+        <h2 className="m-label">{tr("mobile.v2.continue")}</h2>
+        <button className="m-link" onClick={() => setTab("files")}>
+          {tr("mobile.v2.recentAll")}
+        </button>
+      </div>
+      <ul className="m-cont-list">
+        {recent.slice(0, 2).map((r) => {
+          const k = kindOf(r.name);
+          return (
+            <li key={r.name + r.at} className="m-recent-row">
+              <button className={"m-cont-row m-k-" + k} onClick={() => void reopen(r)}>
+                <span className="m-cont-thumb" aria-hidden>
+                  {r.thumb ? <img src={r.thumb} alt="" /> : <KindIcon kind={k} />}
+                </span>
+                <span className="m-cont-body">
+                  <b>{r.name}</b>
+                  <small>
+                    <span className="m-tag">
+                      <i />
+                      {extLabel(r.name)}
+                    </span>
+                    {r.expired ? (
+                      <span>{tr("mobile.recentPickAgain")}</span>
+                    ) : r.saved ? (
+                      <span className="m-saved">
+                        <Icon name="check" />
+                        {tr("mobile.v2.savedSame", { when: whenTime(r.saved) })}
+                      </span>
+                    ) : (
+                      <span>{tr("mobile.v2.opened", { when: whenTime(r.at) })}</span>
+                    )}
+                  </small>
+                </span>
+                <Icon name="next" className="m-chev" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
-  // nothing opened yet: what this app opens and does, in place of an empty list
-  const firstRun = !last && (
-    <section className="m-firstrun" aria-label={tr("mobile.v2.kinds")}>
-      <Thread step={0} />
-      <p className="m-note">{tr("mobile.v2.kindsNote")}</p>
-    </section>
-  );
-  // three jobs of three kinds (photo → PDF, a document → PDF, a PDF signed); the rest is on the tools tab
+  // 바로 하기: four jobs of four kinds, 2 × 2 (a document edited, a PDF signed, paper → PDF, a photo's background cut
+  // out); the rest is on the tools tab
   const homeJobs: { id: string; kind: Kind; icon: IconName; label: string; sub: string; run: () => unknown }[] = [
-    { id: "scan", kind: "photo", icon: "scan", label: tr("mobile.v2.job.scan"), sub: tr("mobile.v2.job.scanSub"), run: actions.scan },
-    { id: "toPdf", kind: "doc", icon: "convert", label: tr("mobile.v2.job.toPdf"), sub: tr("mobile.v2.job.toPdfSub"), run: actions.docToPdf },
+    { id: "edit", kind: "doc", icon: "edit", label: tr("mobile.v2.job.edit"), sub: tr("mobile.v2.job.editSub"), run: actions.editDoc },
     { id: "sign", kind: "pdf", icon: "sign", label: tr("mobile.v2.job.sign"), sub: tr("mobile.v2.job.signSub"), run: actions.sign },
+    { id: "scan", kind: "photo", icon: "scan", label: tr("mobile.v2.job.scan"), sub: tr("mobile.v2.job.scanSub"), run: actions.scan },
+    { id: "cutout", kind: "design", icon: "cutout", label: tr("mobile.v2.job.cutout"), sub: tr("mobile.v2.job.cutoutSub"), run: actions.cutout },
   ];
+  // the headline's second line: its emphasised words where the language puts them ("{em} 저장" / "save it {em}")
+  const [heroPre, heroPost = ""] = tr("mobile.v2.hero2", { em: "\u0000" }).split("\u0000");
 
   const pickTheme = (v: Theme) => {
     setTheme(v);
@@ -673,6 +840,7 @@ export function MobileApp() {
           onFinish={(pages) => void finishScan(pages)}
         />
       ) : editing ? (
+        <OpenGuard key={"e" + editing.key} name={editing.name} onBack={() => (failed(editing.key!), setEditing(null), setResume(null))}>
         <Suspense fallback={<div className="m-spinner" role="progressbar" aria-label={tr("mobile.working")} />}>
           <MobileEditor
             key={editing.key}
@@ -680,6 +848,8 @@ export function MobileApp() {
             say={say}
             resume={resume}
             onClose={() => (setEditing(null), setResume(null))}
+            onOpened={() => opened(editing.key!)}
+            onFailed={(why) => failed(editing.key!, why)}
             onResult={(d) => show(d)}
             onDesk={(session, command) => openDesk({ file: null, command, session })}
             onSavedFile={(d) => {
@@ -690,12 +860,16 @@ export function MobileApp() {
             }}
           />
         </Suspense>
+        </OpenGuard>
       ) : doc ? (
+        <OpenGuard key={"v" + doc.key} name={doc.name} onBack={() => (failed(doc.key!), setDoc(null), setRecent(loadRecent()))}>
         <MobileViewer
           key={doc.key}
           doc={doc}
           say={say}
           onBack={() => (setDoc(null), setRecent(loadRecent()))}
+          onOpened={() => opened(doc.key!)}
+          onFailed={(why) => failed(doc.key!, why)}
           onResult={(d) => show(d)}
           onEdit={
             canEdit(doc.name)
@@ -713,71 +887,95 @@ export function MobileApp() {
             })
           }
         />
+        </OpenGuard>
       ) : (
         <>
-          <header className="m-top m-home-top">
-            <img className="m-logo" src="./app_small.png" alt="" />
-            <h1>Omniweave</h1>
-            <span className="m-status" title={tr("mobile.noUpload")}>
-              <Icon name="device" />
-              {tr("mobile.v2.local")}
-            </span>
-          </header>
-          <main className="m-main">
+          {tab !== "home" && (
+            <header className="m-top m-home-top">
+              <img className="m-logo" src="./app_small.png" alt="" />
+              <h1>Omniweave</h1>
+              <span className="m-status" title={tr("mobile.noUpload")}>
+                <Icon name="device" />
+                {tr("mobile.v2.local")}
+              </span>
+            </header>
+          )}
+          <main className={"m-main" + (tab === "home" ? " m-main-home" : "")}>
             {tab === "home" && (
               <>
-                {continueCard}
-                {firstRun}
-                {/* open: the widest button, the accent; under it every kind it opens and edits */}
-                <div className="m-start">
-                  <button className="m-open" onClick={() => void actions.open()}>
+                {/* the home screen (시안 A, 2026-11-28): what the app does on the logo's colours, 파일 열기 in it and the
+                    formats it opens under it; then 이어서 하기 (app) or how it works (web), four jobs, the promise */}
+                <section className="m-hero">
+                  <header className="m-hero-top">
+                    <img className="m-logo" src="./app_small.png" alt="" />
+                    <h1>Omniweave</h1>
+                    <span className="m-status" title={tr("mobile.noUpload")}>
+                      <Icon name="device" />
+                      {tr("mobile.v2.local")}
+                    </span>
+                  </header>
+                  <h2 className="m-hero-title">
+                    {tr("mobile.v2.hero1")}
+                    <br />
+                    {heroPre}
+                    <em>{tr("mobile.v2.heroEm")}</em>
+                    {heroPost}
+                  </h2>
+                  <p className="m-hero-sub">{tr("mobile.v2.heroSub")}</p>
+                  <button className="m-open m-hero-open" onClick={() => void actions.open()}>
                     <Icon name="open" />
                     <span>
-                      <b>{tr("mobile.open")}</b>
+                      <b>{tr("mobile.v2.openFile")}</b>
+                      <small>{tr("mobile.v2.openFrom")}</small>
                     </span>
+                    <Icon name="next" className="m-chev" />
                   </button>
-                  <div className="m-formats" role="group" aria-label={tr("mobile.v2.kinds")}>
+                  <div className="m-hero-fmts" role="group" aria-labelledby="m-hero-fmts-label">
+                    <span id="m-hero-fmts-label" className="m-hero-fmts-label">
+                      {tr("mobile.v2.canOpen")}
+                    </span>
                     {FORMATS.map((f) => (
                       <button key={f.ext} className={"m-k-" + f.kind} onClick={() => void actions.openAs(f.exts)} aria-label={tr("mobile.v2.openAs", { ext: f.ext })}>
-                        <KindIcon kind={f.kind} />
                         {f.ext}
                       </button>
                     ))}
+                    <button className="m-k-other" onClick={() => void actions.open()} aria-label={tr("mobile.v2.fmtOtherLabel")}>
+                      {tr("mobile.v2.fmtOther")}
+                    </button>
                   </div>
+                </section>
+                {continueList || <Thread step={0} />}
+                <div className="m-label-row">
+                  <h2 className="m-label">{tr("mobile.v2.quick")}</h2>
+                  <button className="m-link" onClick={() => setTab("tools")}>
+                    {tr("mobile.v2.toolsAll")}
+                  </button>
                 </div>
-                <h2 className="m-label">{tr("mobile.v2.quick")}</h2>
-                <div className="m-tools m-tools-list">
+                <div className="m-jobs">
                   {homeJobs.map((x) => (
-                    <button key={x.id} className="m-tool" onClick={() => void x.run()}>
-                      <span className={"m-tool-icon m-k-" + x.kind} aria-hidden>
+                    <button key={x.id} className={"m-job m-k-" + x.kind} onClick={() => void x.run()}>
+                      <span className="m-job-icon" aria-hidden>
                         <Icon name={x.icon} />
                       </span>
-                      <span className="m-tool-text">
-                        <b>{x.label}</b>
-                        <small>{x.sub}</small>
-                      </span>
+                      <b>{x.label}</b>
+                      <small>{x.sub}</small>
                     </button>
                   ))}
                 </div>
-                {recent.length > 1 && (
-                  <>
-                    <h2 className="m-label">
-                      {tr("mobile.recent")} <span className="m-count">{recent.length}</span>
-                    </h2>
-                    {recent.length > 6 && <input className="m-search" type="search" placeholder={tr("mobile.search")} aria-label={tr("mobile.search")} value={query} onChange={(e) => setQuery(e.target.value)} />}
-                    {/* the first one is the card above */}
-                    {renderRecent(query.trim() ? shown : shown.slice(1))}
-                  </>
-                )}
-                {/* every menu of the PC program, laid out for the phone: a way on, not one of the main buttons */}
-                <button className="m-desk-row" onClick={() => openDesk({ file: null })}>
-                  <Icon name="desk" />
-                  <span className="m-tool-text">
-                    <b>{tr("mobile.desk.open")}</b>
-                    <small>{tr("mobile.desk.openNote")}</small>
+                <p className="m-trust">
+                  <span>
+                    <Icon name="wifiOff" />
+                    {tr("mobile.v2.trust.offline")}
                   </span>
-                  <Icon name="next" className="m-chev" />
-                </button>
+                  <span>
+                    <Icon name="noAd" />
+                    {tr("mobile.v2.trust.noAds")}
+                  </span>
+                  <span>
+                    <Icon name="user" />
+                    {tr("mobile.v2.trust.noLogin")}
+                  </span>
+                </p>
               </>
             )}
             {tab === "files" && (
@@ -818,6 +1016,16 @@ export function MobileApp() {
                 </div>
                 <h2 className="m-label">{tr("mobile.desk.allTools")}</h2>
                 <div className="m-tools m-tools-list">
+                  {/* every menu of the PC program, laid out for the phone (on the home screen before 2026-11-28) */}
+                  <button className="m-tool m-desk-tool" onClick={() => openDesk({ file: null })}>
+                    <span className="m-tool-icon" aria-hidden>
+                      <Icon name="desk" />
+                    </span>
+                    <span className="m-tool-text">
+                      <b>{tr("mobile.desk.open")}</b>
+                      <small>{tr("mobile.desk.openNote")}</small>
+                    </span>
+                  </button>
                   {DESK_TOOLS.map((x) => (
                     <button key={x.cmd} className="m-tool" onClick={() => openDesk({ file: null, command: x.cmd })}>
                       <span className="m-tool-icon" aria-hidden>
@@ -879,6 +1087,7 @@ export function MobileApp() {
                     </div>
                   )}
                 </section>
+                {isTauri && <ReceivedLog />}
                 <p>{tr("mobile.noUpload")}</p>
                 <p>{tr("mobile.privacy")}</p>
                 <p className="m-note">GPL-3.0-or-later · © NINEROW partners Co., Ltd. and Omniweave contributors</p>

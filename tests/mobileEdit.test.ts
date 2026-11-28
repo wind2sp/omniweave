@@ -312,3 +312,76 @@ describe.skipIf(!OUT || !existsSync(OUT))("files saved on the phone (OMW_MOBILE_
     });
   }
 });
+
+// the phone's office commands (QA phone-gap-office): Enter splits a paragraph, 맞춤, 메모, a new slide saved in the
+// deck's own format, a CSV opened for editing
+describe("phone office commands", () => {
+  const firstBody = () => {
+    const s = S();
+    for (const p of s.doc.pages) {
+      const n = p.nodes.find((x): x is TextNode => x.type === "TEXT" && !!x.flow && x.paragraphs.some((q) => q.runs.some((r) => r.text.trim().length > 20)));
+      if (n) {
+        S().set({ pageId: p.id });
+        return { n, i: n.paragraphs.findIndex((q) => q.runs.some((r) => r.text.trim().length > 20)) };
+      }
+    }
+    throw new Error("no body text");
+  };
+
+  it("DOCX: Enter splits the paragraph (the new one found after the re-flow), 오른쪽 맞춤, a 메모 on it", async () => {
+    const { splitParagraphAt, findParagraph, alignParagraph, commentParagraph } = await import("../src/ui/mobile/editor/ops");
+    const ses = await openForEdit("omni-sample.docx", read("qa/samples/doc-features/omni-sample.docx"));
+    const { n, i } = firstBody();
+    const before = paragraphText(n, i);
+    const id = splitParagraphAt(n.id, i, 5);
+    expect(id).toBeTruthy();
+    const at = findParagraph(id!)!;
+    expect(at).toBeTruthy();
+    S().set({ pageId: at.pageId });
+    const nn = S().doc.pages.find((p) => p.id === at.pageId)!.nodes.find((x) => x.id === at.nodeId) as TextNode;
+    expect(paragraphText(nn, at.para)).toBe(before.slice(5));
+    expect(editParagraph(nn.id, at.para, { text: MARK + paragraphText(nn, at.para) })).toBe(true);
+    expect(alignParagraph(nn.id, at.para, "RIGHT")).toBe(true);
+    expect(commentParagraph(nn.id, at.para, 0, MARK.length, "휴대폰 메모")).toBe(true);
+    const out = await produce("same", ses, () => true);
+    const { unzipSync, strFromU8 } = await import("fflate");
+    const z = unzipSync(out.bytes);
+    const x = strFromU8(z["word/document.xml"]);
+    const p = (x.match(/<w:p[ >][\s\S]*?<\/w:p>/g) ?? []).find((q) => q.includes(MARK))!;
+    expect(p).toBeTruthy();
+    expect(p).toMatch(/<w:jc w:val="(right|end)"\/>/);
+    expect(p).toMatch(/<w:commentRangeStart /);
+    expect(strFromU8(z["word/comments.xml"])).toContain("휴대폰 메모");
+    // the first part stays a paragraph of its own
+    expect(x.split(MARK).length).toBe(2);
+  });
+
+  it("PPTX: a slide added on the phone, then 원래 형식 is still the deck's PPTX", async () => {
+    const { saveTargets, sourcePageOf } = await import("../src/ui/mobile/editor/session");
+    const ses = await openForEdit("omni-store-slides.pptx", read(`${KO}/omni-store-slides.pptx`));
+    const { newSlide } = await import("../src/ui/slideActions");
+    expect(newSlide()).toBeTruthy();
+    const cur = S().doc.pages.find((p) => p.id === S().pageId)!;
+    expect(cur.source).toBeFalsy();
+    expect(sourcePageOf(cur, S().doc)?.source?.format).toBe("pptx");
+    const same = (await saveTargets(cur)).find((x) => x.kind === "same")!;
+    expect(same.why).toBeNull();
+    const out = await produce("same", ses, () => true);
+    expect(out.name).toBe("omni-store-slides.pptx");
+    const { unzipSync } = await import("fflate");
+    expect(Object.keys(unzipSync(out.bytes)).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k)).length).toBe(4);
+  });
+
+  it("CSV opens in the phone editor as a sheet and saves back as CSV", async () => {
+    const { canEdit } = await import("../src/ui/mobile/openDoc");
+    expect(canEdit("list.csv")).toBe(true);
+    const ses = await openForEdit("csv-02-utf8-bom.csv", read("qa/interop/omniweave-made/csv-02-utf8-bom.csv"));
+    const page = S().doc.pages.find((p) => p.sheet)!;
+    S().set({ pageId: page.id });
+    const { enterText } = await import("../src/ui/sheet/sheetActions");
+    expect(enterText(page.id, 1, 1, MARK)).toBe(true);
+    const out = await produce("same", ses, () => true);
+    expect(out.name).toMatch(/\.csv$/);
+    expect(new TextDecoder().decode(out.bytes)).toContain(MARK);
+  });
+});

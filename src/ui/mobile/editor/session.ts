@@ -103,10 +103,23 @@ export interface SaveTarget {
   why: string | null;
 }
 
+/**
+ * The page whose original file "원래 형식" writes: the page shown, or — a page made here (a new slide, a new sheet) —
+ * the nearest page of its kind before it that came from the file (the desktop's own rule, ui/actions sourcePageNow).
+ * QA p-sl-new: after 새 슬라이드 the original format was greyed out ("원래 형식으로 저장할 수 없습니다").
+ */
+export function sourcePageOf(page: Page | undefined, doc: OmwDocument): Page | undefined {
+  if (!page || page.source) return page;
+  const at = doc.pages.findIndex((p) => p.id === page.id);
+  for (let k = at - 1; k >= 0; k--) if (doc.pages[k].source && doc.pages[k].kind === page.kind) return doc.pages[k];
+  return doc.pages.find((p) => p.source && p.kind === page.kind) ?? page;
+}
+
 /** The ways out for the document in the store (current page for page-wise formats). */
-export async function saveTargets(page: Page | undefined): Promise<SaveTarget[]> {
+export async function saveTargets(shown: Page | undefined): Promise<SaveTarget[]> {
   const { sameTypeExport } = await import("../../../io/formats");
   const doc = useStore.getState().doc;
+  const page = sourcePageOf(shown, doc);
   const same = page ? sameTypeExport(page, doc.pages) : null;
   const src = page?.source;
   let whySame: string | null = null;
@@ -155,7 +168,7 @@ export async function produce(kind: SaveKind, session: EditSession, confirm: (ms
   }
   // nothing edited: the file as it came (byte for byte), whatever the format
   if (kind === "same" && doc === session.loaded) return { name: session.name, bytes: session.original, note: t("mobile.ed.savedUnchanged") };
-  const def = kind === "same" ? sameTypeExport(page, doc.pages) : exportById(kind);
+  const def = kind === "same" ? sameTypeExport(sourcePageOf(page, doc) ?? page, doc.pages) : exportById(kind);
   if (!def) throw new Error(t("mobile.ed.why.noSource"));
   const pdfNotes: string[] = [];
   const BAKE = new Set(["svg", "docx", "hwpx", "pptx"]);

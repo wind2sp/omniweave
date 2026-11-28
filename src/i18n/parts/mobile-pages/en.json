@@ -1,0 +1,23 @@
+{
+  "mobile.pg.title": "Organize pages",
+  "mobile.pg.picked": "{n} selected",
+  "mobile.pg.hint": "Tap pages to select them",
+  "mobile.pg.pickAll": "Select all",
+  "mobile.pg.pickNone": "Clear",
+  "mobile.pg.cell": "Page {n}",
+  "mobile.pg.actions": "Page tools",
+  "mobile.pg.turn": "Rotate",
+  "mobile.pg.earlier": "Earlier",
+  "mobile.pg.later": "Later",
+  "mobile.pg.blank": "Blank page",
+  "mobile.pg.extract": "Extract",
+  "mobile.pg.split": "Split",
+  "mobile.pg.delete": "Delete",
+  "mobile.pg.keepOne": "You can't delete every page. Keep at least one.",
+  "mobile.pg.splitTitle": "Pages per file?",
+  "mobile.pg.splitMsg": "Splits all {total} pages into files of this many pages (saved as one ZIP).",
+  "mobile.pg.splitNothing": "Use fewer pages per file than the whole document.",
+  "mobile.pg.splitSuffix": "split",
+  "mobile.pg.pagesSuffix": "p",
+  "mobile.pg.blankName": "blank"
+}

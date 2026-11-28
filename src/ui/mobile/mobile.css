@@ -340,6 +340,8 @@
   color: var(--text);
   font-size: 14px;
   z-index: 11;
+  /* a notice only: it sits on the page counter (쪽으로 이동) and the bars' edge — a tap there goes to them */
+  pointer-events: none;
 }
 /* a new web build: the phone hands over by itself on the home screen; with a file open, this pill does it */
 .m-update {
@@ -1369,3 +1371,7 @@ html.phone-desk .ribbon-more {
 .m-matte-busy { position: absolute; inset: 0; margin: auto; }
 /* a first result is on screen (the person model is still working): the spinner moves to the corner, the picture stays in view */
 .m-matte-busy.m-matte-busy-over { inset: 8px 8px auto auto; margin: 0; }
+/* a question (prompt.tsx) is above whatever asked it: the editor's text bar (30), the crop / desk sheets (60–70) */
+.m-sheet-scrim.m-prompt-scrim {
+  z-index: 80;
+}

@@ -39,6 +39,11 @@ const P = {
     "M8 10.5V8a4 4 0 0 1 7.7-1.5M6.5 10.5h11A1.5 1.5 0 0 1 19 12v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5V12a1.5 1.5 0 0 1 1.5-1.5z",
   device:
     "M8 3.5h8A1.5 1.5 0 0 1 17.5 5v14a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 19V5A1.5 1.5 0 0 1 8 3.5zM11 17.5h2",
+  // the home screen's promise line: no network, no ads, no sign-in
+  wifiOff:
+    "M3.5 3.5l17 17M8.5 16a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 4-2.3M19 12.5a10 10 0 0 0-3-2M2 9a14 14 0 0 1 4.5-2.7M22 9a14 14 0 0 0-11-3.8dot:12,19.5",
+  noAd: "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM6.4 6.4l11.2 11.2",
+  user: "M12 12a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5.5 20a6.5 6.5 0 0 1 13 0",
   alert: "M12 4.5 20.5 19h-17zM12 10v4dot:12,16.5",
   page: "M7 3.5h6.5L18 8v10.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM13.5 3.5V8H18M8.5 12h7M8.5 15.5h5",
   read: "M4 5.5h5a3 3 0 0 1 3 3V20a2.5 2.5 0 0 0-2.5-2.5H4zM20 5.5h-5a3 3 0 0 0-3 3V20a2.5 2.5 0 0 1 2.5-2.5H20z",
@@ -90,6 +95,12 @@ const P = {
   ellipse: "M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14z",
   line: "M5.5 18.5l13-13",
   text: "M5 6.5V5h14v1.5M12 5v14M9 19h6",
+  // paragraph alignment (the lines of a paragraph, flush left / centred / flush right)
+  alignLeft: "M4 6h16M4 10h10M4 14h16M4 18h10",
+  alignCenter: "M4 6h16M7 10h10M4 14h16M7 18h10",
+  alignRight: "M4 6h16M10 10h10M4 14h16M10 18h10",
+  // spreadsheet: a cell's commands (a grid with one cell marked)
+  cell: "M4 5.5a1.5 1.5 0 0 1 1.5-1.5h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5zM4 10h16M4 15h16M10 4v16M15 4v16",
   table:
     "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM4 9.5h16M4 14.5h16M9.5 9.5V20",
   layers: "M12 4 3.5 8.5 12 13l8.5-4.5zM3.5 13 12 17.5 20.5 13",

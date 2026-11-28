@@ -1,0 +1,23 @@
+{
+  "mobile.pg.title": "ページの整理",
+  "mobile.pg.picked": "{n}ページ選択",
+  "mobile.pg.hint": "ページをタップして選択",
+  "mobile.pg.pickAll": "すべて選択",
+  "mobile.pg.pickNone": "選択解除",
+  "mobile.pg.cell": "{n}ページ",
+  "mobile.pg.actions": "ページツール",
+  "mobile.pg.turn": "回転",
+  "mobile.pg.earlier": "前へ",
+  "mobile.pg.later": "後ろへ",
+  "mobile.pg.blank": "空白ページ",
+  "mobile.pg.extract": "抽出",
+  "mobile.pg.split": "分割",
+  "mobile.pg.delete": "削除",
+  "mobile.pg.keepOne": "すべてのページは削除できません。1ページは残してください。",
+  "mobile.pg.splitTitle": "何ページずつ分けますか?",
+  "mobile.pg.splitMsg": "全{total}ページをこのページ数ごとのファイルに分けます(1つのZIPで保存)。",
+  "mobile.pg.splitNothing": "全体より少ないページ数にしてください。",
+  "mobile.pg.splitSuffix": "分割",
+  "mobile.pg.pagesSuffix": "p",
+  "mobile.pg.blankName": "空白"
+}

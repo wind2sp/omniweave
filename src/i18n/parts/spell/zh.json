@@ -9,5 +9,8 @@
   "spell.noSuggestions": "（无建议）",
   "spell.ignoreAll": "全部忽略",
   "spell.addToDictionary": "添加到词典",
-  "spell.hist.replace": "更正拼写"
+  "spell.hist.replace": "更正拼写",
+  "spell.toggleTipWeb": "停止输入后，拼错的单词下方会出现红色波浪线。仅在屏幕上显示，不会写入保存、打印或导出的文件。检查英语（美国）和韩语；韩语词典在首次使用时从互联网下载。",
+  "spell.usingWeb": "正在使用拼写检查（英语、韩语词典）",
+  "spell.missingWeb": "浏览器版本无法检查以下语言：{langs}。可检查英语（美国）和韩语；下载韩语词典需要连接互联网。"
 }

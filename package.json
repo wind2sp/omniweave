@@ -1,6 +1,6 @@
 {
   "name": "omniweave",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Omniweave (오메) — 6-in-1 studio: raster, vector, PDF, Word, HWPX, slides on one canvas",
   "scripts": {
     "dev": "vite",
@@ -30,7 +30,9 @@
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "cbor-x": "^1.6.0",
+    "dictionary-en": "4.0.0",
     "fflate": "^0.8.2",
+    "hunspell-asm": "4.0.2",
     "immer": "^10.1.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.10.38",

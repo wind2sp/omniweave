@@ -9,5 +9,8 @@
   "spell.noSuggestions": "(候補なし)",
   "spell.ignoreAll": "すべて無視",
   "spell.addToDictionary": "辞書に追加",
-  "spell.hist.replace": "スペルの修正"
+  "spell.hist.replace": "スペルの修正",
+  "spell.toggleTipWeb": "入力を止めると、つづりの誤りに赤い波線が付きます。画面だけに表示され、保存・印刷・エクスポートしたファイルには入りません。英語 (米国) と韓国語をチェックし、韓国語の辞書は初めて使うときにインターネットから取得します。",
+  "spell.usingWeb": "スペル チェックを使用中 (英語・韓国語の辞書)",
+  "spell.missingWeb": "ブラウザー版では次の言語をチェックできません: {langs}。英語 (米国) と韓国語をチェックします。韓国語の辞書の取得にはインターネット接続が必要です。"
 }

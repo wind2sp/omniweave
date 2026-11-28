@@ -10,7 +10,10 @@ import { nodeBounds } from "../../../core/loom";
 import { groupIndex, lockedInTree, pickableOn, reorderInGroups } from "../../../core/layerTree";
 import { currentPage, draftPage, findPage, useStore } from "../../../core/store";
 import { layoutText } from "../../../core/text";
-import { copyNode, newText, newVector, uid, type OmwDocument, type Page, type SceneNode, type TextNode, type TextRun, type Vec2, type VectorAnchor, type VectorNode } from "../../../core/types";
+import { copyNode, newText, newVector, uid, type Align, type OmwDocument, type Page, type SceneNode, type TextNode, type TextParagraph, type TextRun, type Vec2, type VectorAnchor, type VectorNode } from "../../../core/types";
+import * as RT from "../../../core/richtext";
+import { docComments } from "../../../core/review";
+import { newComment, tagComment, withComments } from "../../../core/reviewEdit";
 import { distanceToContour, ellipseContour, pointInContours, rectContour } from "../../../core/vector";
 import { isFlowSegment, reflowSegment, segmentAt } from "../../../core/flow";
 import { t } from "../../../i18n";
@@ -354,6 +357,73 @@ export function editParagraph(nodeId: string, para: number, change: { text?: str
 
 /** Text of a paragraph (for the editing sheet). */
 export const paragraphText = (n: TextNode, para: number) => runsText(n.paragraphs[para]?.runs ?? []);
+
+/** Change one text object's paragraphs (and then the pages: a comment list) as one undo step, the page re-flowed. */
+function editParas(nodeId: string, label: string, fn: (paras: TextParagraph[]) => TextParagraph[] | null, pagesFn?: (pages: Page[]) => Page[]): boolean {
+  const s = S();
+  const pageId = s.pageId;
+  const n0 = findPage(s.doc, pageId)?.nodes.find((n) => n.id === nodeId);
+  if (!n0 || n0.type !== "TEXT") return false;
+  const ps = fn(n0.paragraphs as TextParagraph[]);
+  if (!ps) return false;
+  let next = produce(s.doc, (d) => {
+    const n = draftPage(d, pageId)?.nodes.find((x) => x.id === nodeId) as TextNode | undefined;
+    if (!n) return;
+    n.paragraphs = ps as any;
+    d.modified = new Date().toISOString();
+  });
+  if (n0.flow) next = reflowAround(next, pageId);
+  if (pagesFn) next = { ...next, pages: pagesFn(next.pages) };
+  s.replaceDoc(label, next);
+  return true;
+}
+
+/** Where a paragraph (by id) is after a re-flow: its page, text object and index there. */
+export function findParagraph(paraId: string): { pageId: string; nodeId: string; para: number } | null {
+  for (const pg of S().doc.pages)
+    for (const n of pg.nodes) {
+      if (n.type !== "TEXT") continue;
+      const i = n.paragraphs.findIndex((p) => p.id === paraId);
+      if (i >= 0) return { pageId: pg.id, nodeId: n.id, para: i };
+    }
+  return null;
+}
+
+/** Enter in a paragraph (the phone's keyboard): split it at `offset`; the new paragraph's id (it may flow to the next page). */
+export function splitParagraphAt(nodeId: string, para: number, offset: number): string | null {
+  let newId: string | null = null;
+  const ok = editParas(nodeId, t("mobile.of.h.newPara"), (paras) => {
+    if (!paras[para]) return null;
+    const r = RT.splitParagraph(paras, { p: para, o: offset });
+    newId = r.paras[r.pos.p]?.id ?? null;
+    return r.paras;
+  });
+  return ok ? newId : null;
+}
+
+/** A paragraph's alignment (왼쪽 · 가운데 · 오른쪽 · 양쪽). */
+export function alignParagraph(nodeId: string, para: number, align: Align): boolean {
+  return editParas(nodeId, t("mobile.of.h.align"), (paras) => (paras[para] && paras[para].align !== align ? paras.map((p, i) => (i === para ? { ...p, align } : p)) : null));
+}
+
+/** A comment (메모) on [a, b) of a paragraph (a = b: the whole paragraph), written into the document's comment list. */
+export function commentParagraph(nodeId: string, para: number, a: number, b: number, text: string): boolean {
+  const body = text.replace(/\r\n?/g, "\n").trim();
+  if (!body) return false;
+  const nc = newComment(body);
+  return editParas(
+    nodeId,
+    t("review.hist.comment"),
+    (paras) => {
+      const p = paras[para];
+      if (!p) return null;
+      const len = runsText(p.runs).length;
+      const [x, y] = a < b ? [a, b] : [0, len];
+      return tagComment(paras, { start: { p: para, o: x }, end: { p: para, o: y } }, nc.id);
+    },
+    (pages) => withComments(pages, [...docComments(pages), nc]),
+  );
+}
 
 // ───────── drawing ─────────
 

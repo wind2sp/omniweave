@@ -380,3 +380,26 @@ mod tests {
         assert_eq!(json_bytes(&serde_json::json!([300])), None);
     }
 }
+
+/// The record of files other apps handed over (cache/received.txt: OpenActivity.kt writes what came in, the phone
+/// shell how reading it went) — the 정보 screen shows it, so one screenshot tells why a file did not open.
+fn received_file<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_cache_dir().map_err(|e| e.to_string())?.join("received.txt"))
+}
+
+#[tauri::command]
+pub fn received_log<R: Runtime>(app: tauri::AppHandle<R>) -> String {
+    received_file(&app).ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
+}
+
+/// One line more for that record (the last 12 are kept).
+#[tauri::command]
+pub fn received_note<R: Runtime>(app: tauri::AppHandle<R>, line: String) -> Result<(), String> {
+    let p = received_file(&app)?;
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let mut lines: Vec<&str> = old.lines().collect();
+    let line = line.replace(['\r', '\n'], " ");
+    lines.push(&line);
+    let keep = lines.len().saturating_sub(12);
+    std::fs::write(&p, lines[keep..].join("\n") + "\n").map_err(|e| e.to_string())
+}

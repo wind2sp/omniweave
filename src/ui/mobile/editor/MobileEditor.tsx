@@ -25,6 +25,10 @@ import {
   duplicateNodes,
   editKindOf,
   editParagraph,
+  alignParagraph,
+  commentParagraph,
+  findParagraph,
+  splitParagraphAt,
   endXform,
   isFlowNode,
   measure,
@@ -47,7 +51,7 @@ import { docThumb } from "../../shell/recent";
 /** small pictures of the slides, kept per page object (an edit makes a new page object: only that one is drawn again) */
 const thumbCache = new WeakMap<Page, string | null>();
 /** the slides of a deck as a strip of thumbnails above the page bar (PowerPoint's slide list on a phone) */
-function SlideStrip({ pages, at, onPick }: { pages: Page[]; at: number; onPick: (i: number) => void }) {
+function SlideStrip({ pages, at, onPick, onMenu, onAdd }: { pages: Page[]; at: number; onPick: (i: number) => void; onMenu: () => void; onAdd: () => void }) {
   const tr = useT();
   const doc = useStore((s) => s.doc);
   const ref = useRef<HTMLDivElement>(null);
@@ -60,12 +64,16 @@ function SlideStrip({ pages, at, onPick }: { pages: Page[]; at: number; onPick: 
         let src = thumbCache.get(p);
         if (src === undefined) thumbCache.set(p, (src = docThumb(doc, 96, p)));
         return (
-          <button key={p.id} type="button" role="listitem" data-i={i} className={"m-ed-slide" + (i === at ? " on" : "")} aria-current={i === at} aria-label={tr("mobile.page", { page: i + 1, total: pages.length })} onClick={() => onPick(i)}>
+          // a tap on the slide already shown opens its commands (PowerPoint on a phone: 복제 · 삭제 · 숨기기 …)
+          <button key={p.id} type="button" role="listitem" data-i={i} className={"m-ed-slide" + (i === at ? " on" : "") + (p.hidden ? " hidden" : "")} aria-current={i === at} aria-label={tr("mobile.page", { page: i + 1, total: pages.length }) + (p.hidden ? " · " + tr("mobile.of.sl.hiddenMark") : "")} onClick={() => (i === at ? onMenu() : onPick(i))}>
             {src ? <img src={src} alt="" /> : <span className="m-ed-slide-ph" />}
             <span className="m-ed-slide-n">{i + 1}</span>
           </button>
         );
       })}
+      <button type="button" className="m-ed-slide-add" onClick={onAdd} aria-label={tr("mobile.of.sl.new")} title={tr("mobile.of.sl.new")}>
+        <Icon name="plus" />
+      </button>
     </div>
   );
 }
@@ -100,6 +108,9 @@ interface Props {
   resume?: EditSession | null;
   /** the file was saved in its own format (a new file or over the original): the phone's viewer shows and shares that */
   onSavedFile?: (d: MobileDoc) => void;
+  /** the file opened for editing (it may go on the recent list) / could not be opened (it must not) */
+  onOpened?: () => void;
+  onFailed?: (why: string) => void;
 }
 
 /** testing hook (debug builds, scripts/mobile-edit-e2e.mjs) */
@@ -107,7 +118,7 @@ export const editorHook: { current: any } = { current: null };
 /** where the page is on the screen now: page px → CSS px is (x · k + left + vx, y · k + top + vy) */
 const viewState: { current: { k: number; vx: number; vy: number; left: number; top: number; z: number } | null } = { current: null };
 
-export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSavedFile }: Props) {
+export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSavedFile, onOpened, onFailed }: Props) {
   /** the document went on to the desktop editor: its pictures stay in the engine's memory when this closes */
   const handedOver = useRef(false);
   const tr = useT();
@@ -116,7 +127,7 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
   const [busy, setBusy] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [sheet, setSheet] = useState<SheetKind>(null);
-  const [textEdit, setTextEdit] = useState<{ id: string; para: number; isNew?: boolean } | null>(null);
+  const [textEdit, setTextEdit] = useState<{ id: string; para: number; isNew?: boolean; atStart?: boolean } | null>(null);
   /** "누르면 고칩니다" under the page until the first edit by tapping (once per phone) */
   const [hintSeen, setHintSeen] = useState(() => {
     try {
@@ -163,11 +174,14 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
         if (!alive) return;
         setSession(s);
         S().set({ pageId: S().doc.pages[0].id, selection: [] });
+        onOpened?.();
         // (what the importer reports for the record — "XLSX 시트 2개 → 2쪽" — stays out of the way; only a warning shows)
         const first = s.warnings[0];
         if (first) say(first);
       } catch (e: any) {
-        if (alive) setError(e?.message ?? String(e));
+        if (!alive) return;
+        setError(e?.message ?? String(e));
+        onFailed?.(e?.message ?? String(e));
       }
     })();
     return () => {
@@ -268,6 +282,29 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
     commitCell(id, at.row, at.col, v);
   };
 
+  /** the slide commands of the slide list (새 슬라이드 · 복제 · 순서 · 숨기기 · 노트 · 삭제): the desktop's own */
+  const [slideMenu, setSlideMenu] = useState(false);
+  const slideCmd = async (k: "new" | "duplicate" | "up" | "down" | "hide" | "notes" | "delete") => {
+    const id = S().pageId;
+    const [a, sa] = await Promise.all([import("../../actions"), import("../../slideActions")]);
+    if (k === "new") sa.newSlide();
+    else if (k === "duplicate") a.duplicatePage(id);
+    else if (k === "up") a.movePage(id, -1);
+    else if (k === "down") a.movePage(id, 1);
+    else if (k === "hide") sa.toggleHidden([id]);
+    else if (k === "notes") {
+      const cur = S().doc.pages.find((p) => p.id === id);
+      const v = await ask({ title: tr("mobile.of.sl.notes"), message: tr("mobile.of.sl.notesMsg"), multiline: true, initial: cur?.notes ?? "" });
+      if (v != null) sa.setNotes(id, v.trim());
+    } else if (k === "delete") {
+      const ps = S().doc.pages;
+      const i = ps.findIndex((p) => p.id === id);
+      const next = ps[i + 1] ?? ps[i - 1];
+      a.deletePage(id);
+      if (next) S().set({ pageId: next.id, selection: [] });
+    }
+    setSlideMenu(false);
+  };
   const goPage = (i: number) => {
     const p = sdoc.pages[Math.max(0, Math.min(sdoc.pages.length - 1, i))];
     if (p) S().set({ pageId: p.id, selection: [] });
@@ -319,7 +356,7 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
 
         {onDesk && (
           <button
-            className="m-icon-btn m-ed-all"
+            className="m-btn m-ed-all"
             disabled={!session}
             onClick={() => {
               if (!session) return;
@@ -329,7 +366,7 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
             aria-label={tr("mobile.desk.allFeatures")}
             title={tr("mobile.desk.allFeatures")}
           >
-            <Icon name="more" />
+            {tr("mobile.desk.fullEdit")}
           </button>
         )}
         <button className="m-btn m-btn-primary m-ed-save" onClick={() => (setSaveKey((n) => n + 1), setSheet("save"))} disabled={!session}>
@@ -349,7 +386,28 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
           </button>
         </div>
       )}
-      {session && sdoc.pages.length > 1 && page?.kind === "SLIDE" && <SlideStrip pages={sdoc.pages} at={pageIndex} onPick={goPage} />}
+      {session && page?.kind === "SLIDE" && <SlideStrip pages={sdoc.pages} at={pageIndex} onPick={goPage} onMenu={() => setSlideMenu(true)} onAdd={() => void slideCmd("new")} />}
+      {slideMenu && page?.kind === "SLIDE" && (
+        <Sheet title={tr("mobile.of.sl.menu", { n: pageIndex + 1 })} onClose={() => setSlideMenu(false)}>
+          <div className="m-ed-cellbtns">
+            {(
+              [
+                ["new", tr("mobile.of.sl.new")],
+                ["duplicate", tr("mobile.of.sl.duplicate")],
+                ["up", tr("mobile.of.sl.up")],
+                ["down", tr("mobile.of.sl.down")],
+                ["hide", tr(page.hidden ? "mobile.of.sl.unhide" : "mobile.of.sl.hide")],
+                ["notes", tr("mobile.of.sl.notes")],
+                ["delete", tr("mobile.of.sl.delete")],
+              ] as const
+            ).map(([k, label]) => (
+              <button key={k} type="button" className={"m-tool" + (k === "delete" ? " m-ed-danger" : "")} disabled={(k === "up" && pageIndex <= 0) || (k === "down" && pageIndex >= sdoc.pages.length - 1) || (k === "delete" && sdoc.pages.length <= 1)} onClick={() => void slideCmd(k)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
       {session && (sdoc.pages.length > 1 || (kind !== "sheet" && canUndo)) && (
         <div className="m-ed-pagebar">
           {kind !== "sheet" && canUndo && (
@@ -451,7 +509,20 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
       )}
       {sheet === "layers" && page && <LayersSheet page={page} kind={kind} onClose={() => setSheet(null)} />}
       {sheet === "save" && session && <SaveSheet key={saveKey} session={session} doc={doc} onClose={() => setSheet(null)} onResult={onResult} onSavedFile={onSavedFile} say={say} setBusy={setBusy} onSaved={(s) => setSession({ ...s })} />}
-      {textEdit && page && <TextSheet key={textEdit.id + ":" + textEdit.para} page={page} {...textEdit} color={color} onClose={() => setTextEdit(null)} />}
+      {textEdit && page && (
+        <TextSheet
+          key={textEdit.id + ":" + textEdit.para}
+          page={page}
+          {...textEdit}
+          color={color}
+          say={say}
+          onClose={() => setTextEdit(null)}
+          onNext={(at) => {
+            if (at.pageId !== S().pageId) S().set({ pageId: at.pageId, selection: [] });
+            setTextEdit({ id: at.nodeId, para: at.para, atStart: true });
+          }}
+        />
+      )}
       {busy && (
         <div className="m-busy" role="status">
           <i />
@@ -714,7 +785,10 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
       case "select": {
         const hit = pickAt(page, p, 10 / k);
         drag.current = { kind: "pending", start: p, screen: sp, hit, time: Date.now(), moved: false };
-        longTimer.current = window.setTimeout(longPress, LONG_PRESS_MS);
+        // (a phone busy drawing runs the timer late, after the finger already lifted — the lift still waiting in the
+        // queue: that quick tap must stay a tap, not open 속성 / pick the whole text block)
+        const setAt = Date.now();
+        longTimer.current = window.setTimeout(() => Date.now() - setAt < LONG_PRESS_MS + 300 && longPress(), LONG_PRESS_MS);
         return;
       }
       case "pen":
@@ -883,7 +957,15 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
         break;
       case "shape":
         if (tool === "line" && dist(d.a, d.b) * k < 6) break;
-        addShape(tool as "rect", d.a, d.b, { fill: tool === "line" ? null : color, stroke: tool === "line" ? color : null, width });
+        // a drawing (DXF) draws outlines, as AutoCAD's RECTANG / CIRCLE do — a filled shape went out as a HATCH; its
+        // 원 is a circle from the centre (where the finger went down) out to the radius, written as a DXF CIRCLE
+        if (kind === "cad" && tool === "ellipse") {
+          const r = dist(d.a, d.b);
+          if (r * k < 3) break;
+          addShape("ellipse", [d.a[0] - r, d.a[1] - r], [d.a[0] + r, d.a[1] + r], { fill: null, stroke: color, width });
+          break;
+        }
+        addShape(tool as "rect", d.a, d.b, tool === "line" || kind === "cad" ? { fill: null, stroke: color, width } : { fill: color, stroke: null, width });
         break;
       case "measure":
         onMeasured(measure(page, d.a, d.b).text);
@@ -945,6 +1027,8 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
         {d?.kind === "shape" &&
           (tool === "line" ? (
             <line x1={toScreen(d.a)[0]} y1={toScreen(d.a)[1]} x2={toScreen(d.b)[0]} y2={toScreen(d.b)[1]} className="m-ed-ink" style={{ stroke: color, strokeWidth: Math.max(1, width * k) }} />
+          ) : tool === "ellipse" && kind === "cad" ? (
+            <circle cx={toScreen(d.a)[0]} cy={toScreen(d.a)[1]} r={dist(toScreen(d.a), toScreen(d.b))} className="m-ed-ink" style={{ stroke: color, strokeWidth: Math.max(1, width * k), fill: "none" }} />
           ) : tool === "ellipse" ? (
             <ellipse cx={(toScreen(d.a)[0] + toScreen(d.b)[0]) / 2} cy={(toScreen(d.a)[1] + toScreen(d.b)[1]) / 2} rx={Math.abs(toScreen(d.b)[0] - toScreen(d.a)[0]) / 2} ry={Math.abs(toScreen(d.b)[1] - toScreen(d.a)[1]) / 2} className="m-ed-ghost" style={{ fill: color }} />
           ) : (
@@ -976,10 +1060,20 @@ export function capture(e: React.PointerEvent) {
 
 // ───────── sheets ─────────
 
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const tr = useT();
+  // a sheet opened by a held finger (long press → 속성): the finger lifting sends a click onto the scrim that came up
+  // under it — only a press that also went down on the scrim closes it (a slow phone lifted later than any time window)
+  const downOnScrim = useRef(false);
   return (
-    <div className="m-sheet-scrim m-ed-scrim" onClick={onClose}>
+    <div
+      className="m-sheet-scrim m-ed-scrim"
+      onPointerDown={(e) => (downOnScrim.current = e.target === e.currentTarget)}
+      onClick={(e) => {
+        if (downOnScrim.current && e.target === e.currentTarget) onClose();
+        downOnScrim.current = false;
+      }}
+    >
       <div className="m-sheet m-ed-sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="m-ed-sheet-head">
           <h2>{title}</h2>
@@ -1086,10 +1180,12 @@ function PropsSheet(p: {
           <ColorRow value={p.color} onPick={(c) => c && p.setColor(c)} />
         </>
       )}
+      {n && (p.tool === "brush" || p.tool === "eraser") && <Slider label={tr("mobile.ed.brushSize")} value={p.brushSize} min={2} max={300} onCommit={p.setBrushSize} unit="px" />}
       {n && (
         <>
           <Slider label={tr("mobile.ed.opacity")} value={Math.round(n.opacity * 100)} min={0} max={100} unit="%" onCommit={(v) => updateNodes(ids, tr("mobile.ed.h.opacity"), (x) => (x.opacity = v / 100))} />
-          {p.kind === "psd" && (
+          {(p.kind === "psd" || p.kind === "vector" || p.kind === "design" || (p.kind === "pdf" && p.page.source?.format === "ai")) && (
+            // (Photoshop's layer blend; Illustrator's 투명도 패널 blend for a shape)
             <label className="m-ed-row">
               <span>{tr("mobile.ed.blend")}</span>
               <select className="m-select" value={n.blendMode} onChange={(e) => updateNodes(ids, tr("mobile.ed.h.blend"), (x) => (x.blendMode = e.target.value))}>
@@ -1275,7 +1371,7 @@ function LayersSheet({ page, kind, onClose }: { page: Page; kind: EditKind; onCl
  * app, and nothing is written into the document until "done" (one undo step). Bold · size · colour apply to the
  * selected characters (none selected: the whole paragraph).
  */
-function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: string; para: number; isNew?: boolean; color: string; onClose: () => void }) {
+function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say }: { page: Page; id: string; para: number; isNew?: boolean; atStart?: boolean; color: string; onClose: () => void; onNext?: (at: { pageId: string; nodeId: string; para: number }) => void; say?: (m: string) => void }) {
   const tr = useT();
   const node = page.nodes.find((n) => n.id === id);
   const psd = node?.type === "RASTER" && node.psdText ? node : null;
@@ -1290,6 +1386,8 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
   const [ver, setVer] = useState(0);
   const [fit, setFit] = useState(1);
   const pendingSel = useRef<[number, number] | null>(null);
+  /** the paragraph the on-page field shows now */
+  const shownPara = useRef(-1);
   const live = useRef(0);
   /** the history before this edit: everything typed and formatted here becomes one undo step */
   const start = useRef({ past: useStore.getState().past.length, doc: useStore.getState().doc });
@@ -1309,7 +1407,15 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
       vv.removeEventListener("scroll", on);
     };
   }, []);
+  /** the paragraph Enter made: typing goes on at once at its start (the keyboard stays up, no letter is lost) */
+  const continuing = useRef(!!atStart);
+  useLayoutEffect(() => {
+    if (!continuing.current) return;
+    const el = field.current;
+    if (el) (el.focus(), el.setSelectionRange(0, 0), (continuing.current = false));
+  }, []);
   useEffect(() => {
+    if (atStart) return;
     window.setTimeout(() => {
       const el = field.current;
       if (!el) return;
@@ -1323,6 +1429,7 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
       r.focus();
       setOffsets(r, r.innerText.length, r.innerText.length);
     }, 80);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const commitText = () => {
@@ -1341,7 +1448,10 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
     setText(v);
     window.clearTimeout(live.current);
     // into the page a moment after the last key: it re-flows, the paragraph's box (and what is below) follow
-    live.current = window.setTimeout(() => editParagraph(id, p, { text: v }), 120);
+    live.current = window.setTimeout(() => {
+      live.current = 0;
+      editParagraph(id, p, { text: v });
+    }, 120);
   };
   const finish = async () => {
     window.clearTimeout(live.current);
@@ -1357,7 +1467,7 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
   };
   useBackClose(true, () => void finish());
 
-  const fmt = async (patch: { bold?: boolean; fontSize?: number; color?: string }) => {
+  const fmt = async (patch: { bold?: boolean; italic?: boolean; underline?: boolean; fontSize?: number; color?: string }) => {
     if (composing.current) return;
     if (psd) {
       const { applyPsdText } = await import("../../psdText/psdTextRender");
@@ -1373,9 +1483,55 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
     const cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id) as TextNode | undefined;
     const run = cur?.paragraphs[p]?.runs.find((r) => r.text) ?? cur?.paragraphs[p]?.runs[0];
     const size = run ? Math.max(4, Math.round(run.fontSize * (patch.fontSize ? (patch.fontSize > 0 ? 1.12 : 1 / 1.12) : 1) * 10) / 10) : undefined;
-    editParagraph(id, p, { format: { a, b, patch: { ...(patch.bold !== undefined ? { bold: patch.bold } : {}), ...(patch.fontSize ? { fontSize: size } : {}), ...(patch.color ? { color: patch.color } : {}) } } }, t("mobile.ed.h.textFormat"));
+    const flags = { ...(patch.bold !== undefined ? { bold: patch.bold } : {}), ...(patch.italic !== undefined ? { italic: patch.italic } : {}), ...(patch.underline !== undefined ? { underline: patch.underline } : {}) };
+    editParagraph(id, p, { format: { a, b, patch: { ...flags, ...(patch.fontSize ? { fontSize: size } : {}), ...(patch.color ? { color: patch.color } : {}) } } }, t("mobile.ed.h.textFormat"));
     window.setTimeout(() => el?.setSelectionRange(a, b), 0);
     if (rich.current) (pendingSel.current = [a, b]), setVer((v) => v + 1);
+  };
+  /** the run at the start of the selection (whether 굵게 · 기울임 · 밑줄 is on there: the chip turns it off) */
+  const runAtSel = (): TextRun | null => {
+    const cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
+    if (cur?.type !== "TEXT") return null;
+    const el = field.current;
+    const [a] = rich.current ? getOffsets(rich.current) : [el?.selectionStart ?? 0];
+    let at = 0;
+    for (const r of cur.paragraphs[p]?.runs ?? []) {
+      if (r.text && a < at + r.text.length) return r;
+      at += r.text.length;
+    }
+    return cur.paragraphs[p]?.runs.find((r) => r.text) ?? null;
+  };
+  /** the paragraph's alignment (Word / 한글's 왼쪽 · 가운데 · 오른쪽 맞춤) */
+  const align = (a: "LEFT" | "CENTER" | "RIGHT") => {
+    if (node?.type !== "TEXT" || composing.current) return;
+    window.clearTimeout(live.current);
+    commitText();
+    if (alignParagraph(id, p, a)) setVer((v) => v + 1);
+  };
+  /** 메모: a comment on the selected words (nothing selected: the paragraph), its text asked for */
+  const comment = async () => {
+    if (node?.type !== "TEXT" || composing.current) return;
+    window.clearTimeout(live.current);
+    commitText();
+    const el = field.current;
+    const [a, b] = rich.current ? getOffsets(rich.current) : [el?.selectionStart ?? 0, el?.selectionEnd ?? 0];
+    const v = await ask({ title: tr("mobile.of.comment"), message: tr(a < b ? "mobile.of.commentOnSel" : "mobile.of.commentOnPara"), multiline: true, okLabel: tr("mobile.of.commentOk") });
+    if (v == null || !v.trim()) return;
+    if (commentParagraph(id, p, a, b, v)) say?.(tr("mobile.of.commented"));
+  };
+  /** Enter: the paragraph is split at the caret and typing goes on in the new one (it may flow onto the next page) */
+  const newPara = () => {
+    if (node?.type !== "TEXT" || composing.current || !onNext) return;
+    window.clearTimeout(live.current);
+    const r = rich.current;
+    const v = r ? r.innerText.replace(/\n/g, " ") : text;
+    if (v !== paragraphText(node, p)) editParagraph(id, p, { text: v });
+    const el = field.current;
+    const [, b] = r ? getOffsets(r) : [0, el?.selectionEnd ?? v.length];
+    const nid = splitParagraphAt(id, p, b);
+    squash();
+    const at = nid ? findParagraph(nid) : null;
+    if (at) onNext(at);
   };
   const paraCount = node?.type === "TEXT" ? node.paragraphs.length : 1;
   // where this paragraph is on the page: counted over every text on it, in page order (1쪽 · 문단 5/21)
@@ -1433,13 +1589,32 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
   useLayoutEffect(() => {
     const r = rich.current;
     if (!r || !inPlace || !box) return;
-    const cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
+    // (never under the keyboard's composition: a 한글 syllable being made would break)
+    if (composing.current) return;
+    // drawn again while the person types (the type shrinking to fit, the page re-flowing): the caret stays where it
+    // was — it jumped to the start, and what was typed next went in front of the paragraph
+    const keep = document.activeElement === r && !pendingSel.current ? getOffsets(r) : null;
+    let cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
     if (cur?.type !== "TEXT") return;
+    // letters typed in the last moment (they reach the page 120 ms after the last key) go in before the field is drawn
+    // again — the field shrinking its type as the paragraph grows a line used to drop them (QA p-doc-hwpx-format)
+    if (shownPara.current === p && text !== paragraphText(cur, p) && r.innerText.replace(/\n/g, " ") === text) {
+      window.clearTimeout(live.current);
+      pendingSel.current ??= getOffsets(r);
+      editParagraph(id, p, { text });
+      cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
+      if (cur?.type !== "TEXT") return;
+    }
+    shownPara.current = p;
     r.innerHTML = runsHtml(cur.paragraphs[p]?.runs ?? [], (T!.scaleY ?? T!.scale) * (viewState.current?.k ?? 1) * fit);
     if (pendingSel.current) {
       setOffsets(r, ...pendingSel.current);
       pendingSel.current = null;
-    }
+    } else if (continuing.current) {
+      continuing.current = false;
+      r.focus();
+      setOffsets(r, 0, 0);
+    } else if (keep) setOffsets(r, ...keep);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ver, p, fit, inPlace]);
   // the phone's fonts wrap a little wider than the page's: shrink the overlay's type until it fits the paragraph's
@@ -1488,7 +1663,11 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
             onRichInput();
           }}
           onInput={() => !composing.current && onRichInput()}
-          onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            newPara();
+          }}
           style={{
             left: box.left - 3,
             top: box.top - 3,
@@ -1508,6 +1687,16 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
         <button className="m-chip" onPointerDown={(e) => e.preventDefault()} onClick={() => void fmt({ bold: !firstRun?.bold })} aria-label={tr("mobile.ed.bold")}>
           <b>B</b>
         </button>
+        {node?.type === "TEXT" && (
+          <>
+            <button className="m-chip" onPointerDown={(e) => e.preventDefault()} onClick={() => void fmt({ italic: !runAtSel()?.italic })} aria-label={tr("mobile.of.italic")}>
+              <i>I</i>
+            </button>
+            <button className="m-chip" onPointerDown={(e) => e.preventDefault()} onClick={() => void fmt({ underline: !runAtSel()?.underline })} aria-label={tr("mobile.of.underline")}>
+              <u>U</u>
+            </button>
+          </>
+        )}
         <button className="m-chip" onPointerDown={(e) => e.preventDefault()} onClick={() => void fmt({ fontSize: -1 })} aria-label={tr("mobile.ed.smaller")}>
           A−
         </button>
@@ -1517,6 +1706,20 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
         {PALETTE.slice(0, 5).map((c) => (
           <button key={c} className="m-ed-swatch m-ed-swatch-s" style={{ background: c }} onPointerDown={(e) => e.preventDefault()} onClick={() => void fmt({ color: c })} aria-label={c} />
         ))}
+        {node?.type === "TEXT" && (
+          <>
+            {(["LEFT", "CENTER", "RIGHT"] as const).map((a) => (
+              <button key={a} className={"m-chip" + (node.paragraphs[p]?.align === a ? " on" : "")} aria-pressed={node.paragraphs[p]?.align === a} onPointerDown={(e) => e.preventDefault()} onClick={() => align(a)} aria-label={tr(`mobile.of.align.${a}`)}>
+                <Icon name={a === "LEFT" ? "alignLeft" : a === "CENTER" ? "alignCenter" : "alignRight"} />
+              </button>
+            ))}
+            {page.kind === "DOCUMENT" && (
+              <button className="m-chip" onPointerDown={(e) => e.preventDefault()} onClick={() => void comment()} aria-label={tr("mobile.of.comment")}>
+                <Icon name="comment" />
+              </button>
+            )}
+          </>
+        )}
         {paraCount > 1 && (
           <>
             <button className="m-chip" onPointerDown={(e) => e.preventDefault()} onClick={() => step(-1)} disabled={p <= 0} aria-label={tr("mobile.ed.prevPara")}>
@@ -1539,6 +1742,11 @@ function TextSheet({ page, id, para, isNew, color, onClose }: { page: Page; id: 
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => (composing.current = false)}
           onChange={(e) => setText(psd ? e.target.value : e.target.value.replace(/\n/g, " "))}
+          onKeyDown={(e) => {
+            if (psd || e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            newPara();
+          }}
           style={{ color: node?.type === "TEXT" ? undefined : color }}
         />
         )}
@@ -1586,11 +1794,17 @@ function SaveSheet({ session, doc, onClose, onResult, onSavedFile, say, setBusy,
   };
   const origExt = doc.name.split(".").pop()?.toLowerCase();
   const same = targets.filter((x) => x.kind === "same");
-  // 형식 바꾸기 first (한글 · Word · PDF …), pictures and the work file folded under them
+  // 형식 바꾸기 first (한글 · Word · PDF …), pictures and the work file folded under them — except the pictures a
+  // picture or design program saves most (Photoshop: PNG · JPG; Illustrator: SVG · PNG), shown first, not folded
   const PICTURES = ["png", "jpg", "svg", "omw"];
   const ORDER = ["hwpx", "docx", "pdf", "pptx", "xlsx", "csv", "odt", "dxf"];
-  const others = targets.filter((x) => x.kind !== "same" && !PICTURES.includes(x.kind)).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
-  const pictures = targets.filter((x) => PICTURES.includes(x.kind));
+  const shown = sdoc.pages.find((p) => p.id === pageId) ?? sdoc.pages[0];
+  const editKind = editKindOf(shown);
+  const up: string[] = editKind === "psd" ? ["png", "jpg"] : editKind === "vector" || editKind === "design" || shown?.source?.format === "ai" ? ["svg", "png"] : [];
+  const folded = PICTURES.filter((k) => !up.includes(k));
+  const rank = (k: string) => (up.includes(k) ? up.indexOf(k) - up.length : ORDER.indexOf(k));
+  const others = targets.filter((x) => x.kind !== "same" && !folded.includes(x.kind)).sort((a, b) => rank(a.kind) - rank(b.kind));
+  const pictures = targets.filter((x) => folded.includes(x.kind));
   const target = (x: SaveTarget) => (
     <li key={x.kind}>
       <button className={"m-tool" + (x.kind === "same" ? " m-ed-keep" : "")} disabled={!!x.why} onClick={() => void make(x.kind)}>

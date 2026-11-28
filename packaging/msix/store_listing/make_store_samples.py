@@ -10,7 +10,8 @@
 # with its one-line Korean caption replaced by a caption in each language — a white band over the old line with the new
 # text drawn by Pillow (system fonts: Malgun Gothic, Segoe UI, Yu Gothic, Microsoft YaHei). The Illustrator private data
 # (/PieceInfo) and the old page thumbnail are removed, so every program shows the same PDF page.
-# Drawing: the repository's DXF layer test (omni-cad-02-layers-2018.dxf) with its Korean layer names and note translated.
+# Drawing: the repository's DXF layer test (omni-cad-02-layers-2018.dxf) with its Korean layer names translated and its
+# title line replaced by a plain drawing title (TITLE).
 # Only test material and made-up words; no real names. Needs Pillow and pypdf.
 import io
 import os
@@ -46,6 +47,16 @@ NOTE = {
     "zh": "打开/关闭·冻结·锁定·不打印·真彩色·线宽 0.13~2.0",
 }
 
+# the drawing's title line: the test file's own ("omni-cad-02 layers - LTSCALE 2, …") reads as an internal test name in a
+# store picture — a plain drawing title in each language instead
+SRC_TITLE = "omni-cad-02 layers - LTSCALE 2, " + KO_NOTE
+TITLE = {
+    "ko": "레이어 기준표 — 선 종류와 굵기",
+    "en": "Layer chart — line types and weights",
+    "ja": "レイヤー一覧 — 線種と線の太さ",
+    "zh": "图层一览 — 线型与线宽",
+}
+
 PAGE_W, BAND_H, SCALE = 600, 19.5, 8  # PDF points; the band covers the old caption line (baseline y 4.4, 11 pt)
 
 
@@ -79,6 +90,8 @@ def make_design(lang):
 
 def make_drawing(lang):
     text = open(DXF_SRC, encoding="utf-8", newline="").read()
+    assert SRC_TITLE in text, "the test drawing's title line changed"
+    text = text.replace(SRC_TITLE, TITLE[lang])
     if lang != "ko":
         for i, (ko, tr) in enumerate(zip(KO_LAYERS, LAYERS[lang])):
             text = text.replace(f"L{i + 1:02d}-{ko}", f"L{i + 1:02d}-{tr}")
@@ -90,7 +103,11 @@ def make_drawing(lang):
 
 
 if __name__ == "__main__":
+    import sys
+
+    only_drawing = "--drawing" in sys.argv  # (the drawing alone: the design needs pypdf and rewrites the .ai)
     for lang in ("ko", "en", "ja", "zh"):
         os.makedirs(os.path.join(OUT, lang), exist_ok=True)
-        print(make_design(lang))
+        if not only_drawing:
+            print(make_design(lang))
         print(make_drawing(lang))

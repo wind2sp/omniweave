@@ -4,7 +4,7 @@
 // painted (the page on screen first), and remembered per language. The underline is drawn on the screen canvas only:
 // exports, prints, thumbnails and saved files never contain it. Right click on an underlined word: suggestions,
 // 모두 무시 (Windows Ignore, this session), 사전에 추가 (Windows Add: the user's own Windows dictionary).
-// The web version has no checker (the review tab says so).
+// The web version checks with Hunspell in a worker instead (ui/spellWeb.ts: English and Korean dictionaries).
 
 import { create } from "zustand";
 import { invertTransform } from "../core/geom";
@@ -36,9 +36,13 @@ interface SpellState {
 
 export const useSpell = create<SpellState>((set) => ({ on: readOn(), epoch: 0, missing: [], set: (p) => set(p) }));
 
-/** Spelling can run here at all (the Windows app; the browser has no checker). */
-/** the installed program's checker (src-tauri/src/spell.rs: Windows' own; on the Android app, the phone's) */
-export const spellAvailable = () => isTauri;
+/** The browser's checker (ui/spellWeb.ts) — built into the web build only (vite.config.ts __OMW_WEB_SPELL__). */
+const WEB = !isTauri && __OMW_WEB_SPELL__;
+/** Spelling can run here at all: the installed program's checker (src-tauri/src/spell.rs: Windows' own; on the
+ *  Android app, the phone's) or the web build's Hunspell. */
+export const spellAvailable = () => isTauri || WEB;
+/** which checker answers (the review tab says so) */
+export const spellIsWeb = () => WEB;
 
 export function setSpellOn(on: boolean) {
   try {
@@ -50,7 +54,7 @@ export function setSpellOn(on: boolean) {
   repaint?.();
 }
 
-const active = () => isTauri && useSpell.getState().on && docModeNow();
+const active = () => spellAvailable() && useSpell.getState().on && docModeNow();
 
 // ───────── checking (batched, after typing pauses) ─────────
 
@@ -65,6 +69,10 @@ let repaint: (() => void) | null = null;
 const kOf = (lang: string, word: string) => `${lang}\u0000${word}`;
 
 async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+  if (!isTauri && __OMW_WEB_SPELL__) {
+    const { webSpell } = await import("./spellWeb");
+    return webSpell<T>(cmd, args);
+  }
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }

@@ -29,9 +29,22 @@ const COMPATIBLE = /^(MIT|MIT-0|ISC|BSD-2-Clause|BSD-3-Clause|0BSD|Apache-2\.0|M
 const UNKNOWN = "UNKNOWN";
 const NOT_OFFLINE = "not available offline";
 
+// JS packages whose package.json license is not a precise SPDX expression: the license as reviewed (LicenseRef-… when
+// SPDX has no identifier for it), why it is GPL-3.0-compatible, and its full text (shipped below the table).
+const JS_LICENSE = {
+  "dictionary-en": {
+    spdx: "LicenseRef-SCOWL",
+    note:
+      "`dictionary-en` (the en_US Hunspell dictionary of SCOWL, Kevin Atkinson, as packaged by wooorm/dictionaries; its package.json says \"(MIT AND BSD)\", which is not an SPDX expression) is under the SCOWL license: Kevin Atkinson's permission notice (an HPND sell-variant style grant: use, copy, modify, distribute and sell with the notice kept), the Ispell copyright (BSD-style, Geoff Kuenning), the WordNet License (SPDX `WordNet`), the UK Advanced Cryptics Dictionary notice (J Ross Beresford: keep the notice and text) and public-domain word lists. SPDX has no identifier for this combination, hence `LicenseRef-SCOWL`. All parts are permissive with notice-keeping conditions only, so it is compatible with GPL-3.0. Only the web build ships it (the en-US spelling dictionary, src/ui/spellWorker.ts); its full text follows.",
+    text: "node_modules/dictionary-en/license",
+  },
+};
+const REVIEWED_IDS = new Set(Object.values(JS_LICENSE).map((x) => x.spdx));
+
 /** True when an SPDX expression can be satisfied with GPL-compatible licenses only. */
 function compatible(expr) {
   if (!expr || expr === UNKNOWN) return false;
+  if (REVIEWED_IDS.has(expr)) return true;
   const e = expr.replace(/[()]/g, " ").trim();
   // "A OR B": one compatible alternative is enough. "A AND B": every part must be compatible.
   return e.split(/\s+OR\s+|\//).some((alt) => alt.split(/\s+AND\s+/).every((id) => COMPATIBLE.test(id.trim().replace(/\s+WITH\s+.*/, ""))));
@@ -59,6 +72,7 @@ function jsDeps() {
     let license = pkg.license || meta.license;
     if (!license && Array.isArray(pkg.licenses)) license = pkg.licenses.map((l) => l.type || l).join(" OR ");
     if (license && typeof license === "object") license = license.type;
+    if (JS_LICENSE[name]) license = JS_LICENSE[name].spdx;
     out.push({ name, version: meta.version || pkg.version || "", license: license || UNKNOWN, repo: repoUrl(pkg.repository), optional: !!meta.optional });
   }
   const seen = new Set();
@@ -145,6 +159,11 @@ md.push("The Omniweave name and logo are trademarks; the GPL does not grant righ
 md.push("## JavaScript dependencies (production)", "");
 md.push(`${js.length} packages from \`package-lock.json\` that are bundled into the app (development-only tools are not distributed and are not listed). Licenses as declared in each package's \`package.json\`. ⚠ marks a license that is unknown or not on this script's GPL-3.0-compatible list and needs review.`, "");
 md.push(table(js), "");
+for (const d of js)
+  if (JS_LICENSE[d.name]) {
+    const t = readIf(JS_LICENSE[d.name].text);
+    md.push(`> **Review — ${d.name} ${d.version}:** ${JS_LICENSE[d.name].note}`, "", t ? fence(t) : `_(${JS_LICENSE[d.name].text} not found — run npm install and regenerate.)_`, "");
+  }
 
 md.push("### pdf.js", "");
 md.push("`pdfjs-dist` (Mozilla pdf.js) is licensed under the Apache License 2.0, which is compatible with GPL-3.0. Its full license text is in `node_modules/pdfjs-dist/LICENSE` and at https://www.apache.org/licenses/LICENSE-2.0. The app also ships pdf.js CMaps and standard font data (`public/pdfjs/`, copied by `scripts/copy-pdfjs-assets.mjs`), whose licenses follow.", "");

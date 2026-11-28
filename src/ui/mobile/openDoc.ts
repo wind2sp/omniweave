@@ -16,8 +16,9 @@ export const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif"];
 /** sound and video: played by the browser (the desktop places them on a slide) */
 export const MEDIA_EXTS = ["mp3", "wav", "ogg", "oga", "flac", "aac", "m4a", "opus", "mp4", "m4v", "webm", "mov", "ogv", "mkv", "avi"];
 
-/** Formats the phone opens for editing (editor/MobileEditor). */
-export const EDIT_EXTS = ["pdf", "ai", "docx", "hwpx", "pptx", "xlsx", "xlsm", "psd", "psb", "dxf", "dwg", "svg", "omw"];
+/** Formats the phone opens for editing (editor/MobileEditor). A CSV / TSV is a table in the cell grid, saved back as
+ *  CSV (it had no 편집 on the phone: QA p-sx-csv-edit). */
+export const EDIT_EXTS = ["pdf", "ai", "docx", "hwpx", "pptx", "xlsx", "xlsm", "csv", "tsv", "psd", "psb", "dxf", "dwg", "svg", "omw"];
 /** Formats the phone opens straight in the editor (no viewer for them). */
 export const EDITOR_ONLY_EXTS = ["psd", "psb", "ai", "dxf", "dwg", "svg"];
 export const canEdit = (name: string) => EDIT_EXTS.includes(extOf(name));
@@ -87,7 +88,10 @@ export async function openPages(name: string, bytes: Uint8Array): Promise<PagesV
       let s = texts.get(i);
       if (s === undefined) {
         try {
-          s = pagesToText([doc.pages[i]]);
+          const pg = doc.pages[i];
+          // a sheet's cells are its text (the page is drawn as a picture of the grid: 찾기 found nothing in an XLSX and
+          // said its letters were only a picture — QA p-sx-reopen); text, numbers and formulas' results as stored
+          s = pg.sheet ? Object.values(pg.sheet.cells).map((c) => (c?.v == null ? "" : String(c.v))).filter(Boolean).join("\n") : pagesToText([pg]);
         } catch {
           s = "";
         }

@@ -1174,6 +1174,11 @@ export function sameTypeExport(page: Page, pages: readonly Page[] = [page]): Exp
     };
   }
   if (PICTURE_SOURCE.has(fmt)) return samePicture(page, ext);
+  // SVG artwork opened as paths (svgVectors.ts): written back as SVG under its own name (Illustrator's 저장 of an .svg)
+  if (fmt === "svg" && ext === "svg") {
+    const svg = exportById("svg")!;
+    return { ...svg, id: "same", label: t("engine.export.sameFormat", { ext }), ext, filter: { name: "SVG", extensions: ["svg"] }, fileName: () => baseName(src.name) };
+  }
   if (fmt === "psd" && (ext === "psd" || ext === "psb")) {
     const psd = exportById("psd")!;
     return { ...psd, id: "same", label: t("engine.export.sameFormat", { ext }), hint: t("engine.export.same.hintPsd"), ext, filter: { name: ext.toUpperCase(), extensions: [ext] }, fileName: () => baseName(src.name) };

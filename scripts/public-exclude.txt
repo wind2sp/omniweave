@@ -68,6 +68,8 @@ docs/PLAY_LISTING.md
 scripts/mobile-edit-e2e.mjs
 scripts/mobile-parity-e2e.mjs
 scripts/mobile-shots.mjs
+scripts/mobile-shots-preview.mjs
+scripts/mobile-shots-scenes.mjs
 scripts/mobile-touch-e2e.mjs
 # CAD fidelity runner: reads the AutoCAD reference drawings kept in a private shared folder.
 scripts/fidelity-cad.mjs

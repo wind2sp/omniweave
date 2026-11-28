@@ -1,0 +1,23 @@
+{
+  "mobile.pg.title": "쪽 정리",
+  "mobile.pg.picked": "{n}쪽 고름",
+  "mobile.pg.hint": "쪽을 눌러 고르세요",
+  "mobile.pg.pickAll": "모두 고르기",
+  "mobile.pg.pickNone": "고르기 풀기",
+  "mobile.pg.cell": "{n}쪽",
+  "mobile.pg.actions": "쪽 정리 도구",
+  "mobile.pg.turn": "돌리기",
+  "mobile.pg.earlier": "앞으로",
+  "mobile.pg.later": "뒤로",
+  "mobile.pg.blank": "빈 쪽",
+  "mobile.pg.extract": "빼내기",
+  "mobile.pg.split": "나누기",
+  "mobile.pg.delete": "삭제",
+  "mobile.pg.keepOne": "쪽을 모두 지울 수는 없습니다. 한 쪽은 남겨 두세요.",
+  "mobile.pg.splitTitle": "몇 쪽씩 나눌까요?",
+  "mobile.pg.splitMsg": "전체 {total}쪽을 이 쪽 수마다 한 파일로 나눕니다(ZIP 하나로 저장).",
+  "mobile.pg.splitNothing": "나눌 쪽 수가 전체보다 적어야 합니다.",
+  "mobile.pg.splitSuffix": "나눔",
+  "mobile.pg.pagesSuffix": "쪽",
+  "mobile.pg.blankName": "빈쪽"
+}

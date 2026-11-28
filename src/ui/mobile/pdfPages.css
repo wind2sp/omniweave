@@ -1,0 +1,119 @@
+/* 쪽 정리 (pdfPages.tsx): a grid of page pictures, tap to pick, a scrolling bar of actions under the thumb */
+.m-pg {
+  display: flex;
+  flex-direction: column;
+}
+.m-pg-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+  font-size: 14px;
+  color: var(--m-ink-2, var(--text-2));
+}
+.m-pg-bar .m-btn {
+  min-height: 40px;
+  flex: none;
+}
+.m-pg-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px 12px 16px;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+  background: var(--m-ed-desk, var(--bg-2));
+}
+.m-pg-cell {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px 8px;
+  min-height: 48px;
+  border: 2px solid transparent;
+  border-radius: var(--m-r, 12px);
+  background: var(--bg-1);
+  color: inherit;
+  font: inherit;
+}
+.m-pg-cell.on {
+  border-color: var(--m-accent, var(--accent));
+  background: var(--m-accent-soft, var(--bg-1));
+}
+.m-pg-thumb {
+  width: 100%;
+  height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.m-pg-thumb canvas,
+.m-pg-blank {
+  max-width: 100%;
+  max-height: 150px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform var(--m-fast, 0.15s);
+}
+.m-pg-blank {
+  display: block;
+  height: 150px;
+}
+.m-pg-no {
+  font-size: 14px;
+  font-weight: 600;
+}
+.m-pg-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--m-accent, var(--accent));
+  color: var(--m-on-accent, #fff);
+}
+.m-pg-check svg {
+  width: 18px;
+  height: 18px;
+}
+.m-pg-actions {
+  display: flex;
+  overflow-x: auto;
+  gap: 2px;
+  padding: 6px 4px calc(env(safe-area-inset-bottom, 0px) + 6px);
+  background: var(--bg-1);
+  border-top: 1px solid var(--line);
+}
+.m-pg-actions button {
+  flex: 1 1 0;
+  min-width: 48px;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 14px;
+  white-space: nowrap;
+  border: 0;
+  background: none;
+  color: var(--text-1, inherit);
+}
+.m-pg-actions button:disabled {
+  opacity: 0.4;
+}
+.m-pg-actions .m-pg-danger {
+  color: var(--m-danger, #e5484d);
+}

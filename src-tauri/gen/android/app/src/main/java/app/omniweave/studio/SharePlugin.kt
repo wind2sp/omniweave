@@ -289,20 +289,36 @@ class SharePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /** A file type Android does not know (HWPX, OMW, DXF …) saved under a name already taken gets the number after the
-   *  extension ("a.hwpx (1)"), which no app opens: put it before the extension ("a (1).hwpx"). Quietly as it was when
-   *  the provider cannot rename. */
+  /** A file type Android does not know (HWPX, HWP, OMW, DXF, PSD …) saved under a name already taken gets the number
+   *  after the extension ("a.hwpx (1)"), which no app opens: put it before the extension ("a (1).hwpx"). The save screen
+   *  only checks that "a.hwpx (1)" is free, so "a (1).hwpx" may be taken already (the third save of one name): then the
+   *  next free number ("a (2).hwpx") — the provider refuses a name that exists. As it was when it cannot rename at all. */
   private fun fixNumberedName(uri: Uri) {
+    var name: String? = null
     try {
-      var name: String? = null
       activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) name = c.getString(0) }
-      android.util.Log.i("omw", "saved as: $name ($uri)")
-      val m =Regex("^(.*)(\\.[A-Za-z0-9]{1,6}) \\((\\d+)\\)$").find(name ?: return) ?: return
-      val fixed = m.groupValues[1] + " (" + m.groupValues[3] + ")" + m.groupValues[2]
-      android.provider.DocumentsContract.renameDocument(activity.contentResolver, uri, fixed)
     } catch (e: Exception) {
-      android.util.Log.w("omw", "rename failed: $e")
+      android.util.Log.w("omw", "no name: $e")
     }
+    android.util.Log.i("omw", "saved as: $name ($uri)")
+    val m = Regex("""^(.*)(\.[A-Za-z0-9]{1,6}) \((\d+)\)$""").find(name ?: return) ?: return
+    val stem = m.groupValues[1]
+    val ext = m.groupValues[2]
+    val first = m.groupValues[3].toInt()
+    var last: Exception? = null
+    for (n in first until first + 100) {
+      val fixed = "$stem ($n)$ext"
+      try {
+        android.provider.DocumentsContract.renameDocument(activity.contentResolver, uri, fixed)
+        android.util.Log.i("omw", "renamed to: $fixed")
+        return
+      } catch (e: Exception) {
+        last = e
+        // a name that exists: the next number; anything else (a provider that cannot rename): stop
+        if (!(e is IllegalStateException || e.message?.contains("exist", ignoreCase = true) == true)) break
+      }
+    }
+    android.util.Log.w("omw", "rename failed: $last")
   }
 
   private fun photoFile(): File = File(activity.cacheDir, "scan/photo.jpg")

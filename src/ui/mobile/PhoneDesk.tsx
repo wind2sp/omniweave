@@ -130,6 +130,9 @@ export function PhoneDesk({ file, command, onExit }: PhoneDeskProps) {
         if ((command?.startsWith("image.") || command?.startsWith("op:") || command === "object.rotateCW") && !(window as any).__omwDesk.store.getState().selection.length) cmds.command("edit.selectAll")?.run();
         // "op:<id>": an adjustment of the image menu (명도/대비 …) in its own dialog
         if (command?.startsWith("op:")) (await import("../shell/imageMenu")).useImageUI.getState().set({ kind: "op", op: command.slice(3) });
+        // 찾기·바꾸기 of a workbook: Excel's own (the cells, Ctrl+H in the grid) — the text boxes' dialog left every cell
+        // as it was (QA p-sx-replace)
+        else if ((command === "edit.replace" || command === "edit.find") && (await import("../sheet/sheetActions")).inSheetGrid()) (await import("../sheet/sheetEdit")).sheetCommand(command === "edit.replace" ? "replace" : "find");
         else if (command) cmds.command(command)?.run();
         return !command;
       },
