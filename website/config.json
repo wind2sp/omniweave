@@ -2,13 +2,13 @@
   "_help": "홈페이지 설정. 수정 후 이 파일만 다시 올리면 됩니다. 자세한 설명은 README.txt [config.json] 참고.",
   "siteUrl": "",
   "copyright": "© 2026 NINEROW partners Co., Ltd. and Omniweave contributors · wind2sp@9rowpar.com",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "released": true,
-  "releaseDate": "2026-11-26",
+  "releaseDate": "2026-11-29",
   "notes": [
-    "배경 지우기에 고품질(사람·동물) 방식 추가 — PC, 처음 쓸 때 모델 한 번 받기",
-    "휴대폰 웹판이 새 판으로 스스로 바뀌고, Chrome '데스크톱 사이트'에서도 제 크기로 보임",
-    "휴대폰 웹판은 최근 파일 목록을 두지 않음(Android 앱·PC는 그대로)"
+    "휴대폰에서 문서·표·슬라이드·PDF·사진·도면을 직접 고칠 수 있는 범위를 넓힘",
+    "휴대폰 첫 화면을 새로 꾸밈 — 열 수 있는 주요 형식, 바로 하기, '상세 편집' 단추",
+    "웹판 맞춤법 검사(영어·한국어), 표 창 나누기"
   ],
   "repoPublic": true,
   "repoUrl": "https://github.com/wind2sp/omniweave",
