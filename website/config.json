@@ -2,13 +2,13 @@
   "_help": "홈페이지 설정. 수정 후 이 파일만 다시 올리면 됩니다. 자세한 설명은 README.txt [config.json] 참고.",
   "siteUrl": "",
   "copyright": "© 2026 NINEROW partners Co., Ltd. and Omniweave contributors · wind2sp@9rowpar.com",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "released": true,
-  "releaseDate": "2026-11-29",
+  "releaseDate": "2026-12-01",
   "notes": [
-    "휴대폰에서 문서·표·슬라이드·PDF·사진·도면을 직접 고칠 수 있는 범위를 넓힘",
-    "휴대폰 첫 화면을 새로 꾸밈 — 열 수 있는 주요 형식, 바로 하기, '상세 편집' 단추",
-    "웹판 맞춤법 검사(영어·한국어), 표 창 나누기"
+    "큰 파일을 열 때 화면 가운데에 진행 상황(단계·막대·취소)을 보여 줌",
+    "큰 엑셀 파일을 나눠 읽어 여는 동안 화면이 멈추지 않음",
+    "휴대폰에서 번호 목록을 Word처럼 고치기(번호는 글자가 아닌 번호표, Enter로 다음 번호)"
   ],
   "repoPublic": true,
   "repoUrl": "https://github.com/wind2sp/omniweave",
