@@ -16,7 +16,7 @@ import { esc } from "../xml";
 import { Book } from "./calc";
 import { addr, colLetters, parseAddr, parseRange, tokenize } from "./formula";
 import { formatValue, type SheetLang } from "./numfmt";
-import { readXlsx, widthChars, widthPx } from "./read";
+import { freezeSheetCells, readXlsx, readXlsxAsync, widthChars, widthPx, type ReadStep } from "./read";
 import { SheetSurgery, writeFreshNotes } from "./bookExtra";
 import { freshStyles, StyleWriter } from "./styleWriter";
 import { splitPaneXml, workbookParts, writeSheetParts } from "./writeParts";
@@ -48,7 +48,28 @@ export interface OpenedBook {
 
 /** Open an .xlsx: sheet pages, with the original bytes kept as an asset for a source-preserving save. */
 export function openSheetBook(bytes: Uint8Array, name: string, lang: SheetLang, keepOriginal = true): OpenedBook {
-  const { sheets, truncated } = readXlsx(bytes, lang, uid("bk"));
+  return bookOf(readXlsx(bytes, lang, uid("bk")), bytes, name, keepOriginal);
+}
+
+/**
+ * openSheetBook that gives the screen back while it reads (io/sheet/read.ts readXlsxAsync): the same pages, with
+ * `onStep` saying which sheet it is on and `signal` to stop it.
+ */
+export async function openSheetBookAsync(
+  bytes: Uint8Array,
+  name: string,
+  lang: SheetLang,
+  keepOriginal = true,
+  opts: { onStep?: (s: ReadStep) => void; signal?: AbortSignal; freeze?: boolean } = {},
+): Promise<OpenedBook> {
+  const r = await readXlsxAsync(bytes, lang, uid("bk"), opts);
+  // pages going straight into the store (the app's open): their cells made read-only here, a slice at a time, instead
+  // of by the store in one go (read.ts freezeSheetCells); a caller that changes the cells itself leaves this off
+  if (opts.freeze) await freezeSheetCells(r.sheets, { signal: opts.signal });
+  return bookOf(r, bytes, name, keepOriginal);
+}
+
+function bookOf({ sheets, truncated }: { sheets: SheetData[]; truncated: boolean }, bytes: Uint8Array, name: string, keepOriginal: boolean): OpenedBook {
   if (!sheets.length) throw new Error(t("engine.xlsx.noContent"));
   const pages = sheetPages(sheets, name);
   let asset: AssetRef | null = null;

@@ -36,7 +36,7 @@ import { baseName, checkJson, checkXml, checkYaml, exportTextPages, importTextPa
 import { decodeText } from "./textcodec";
 import { decodeTiff } from "./tiff";
 import { exportXlsx } from "./xlsx";
-import { openSheetBook, writeFreshXlsx } from "../sheet/book";
+import { openSheetBook, openSheetBookAsync, writeFreshXlsx } from "../sheet/book";
 import { expandSheetPages, expandSheetPrintPages, tableToSheet } from "../sheet/pages";
 import { SAVE_CANCELLED } from "../errors";
 import { pageFileStem } from "../exportName";
@@ -122,6 +122,18 @@ export interface OpenCtx {
    * keeps no copy of the original, so the decrypted package is never stored in the document
    */
   decrypted?: boolean;
+  /**
+   * how far the open is, for the progress bar (ui/progress.ts ProgressControl): a format that reads in steps reports
+   * them here ("시트 읽는 중 2/5") and stops when `signal` is aborted (Cancel, or the open's time limit)
+   */
+  progress?: OpenProgress;
+}
+
+/** What an open reports while it works (ui/progress.ts ProgressControl has this shape). */
+export interface OpenProgress {
+  set(fraction: number | null): void;
+  label(text: string): void;
+  readonly signal: AbortSignal;
 }
 
 export interface FormatDef {
@@ -137,6 +149,20 @@ export interface FormatDef {
 }
 
 const extOf = (name: string) => (name.split(".").pop() ?? "").toLowerCase();
+
+/**
+ * Say which step an open is on ("… · 쪽 나누는 중…") and let the screen show it (one frame) before the next part, which
+ * may hold the main thread a while; stops there when the open was cancelled. Nothing without a progress bar (tests,
+ * the phone's editor) — and a short open never shows it (the bar waits 0.3 s).
+ */
+async function step(ctx: OpenCtx | undefined, key: string, name: string, fraction: number | null = null): Promise<void> {
+  const p = ctx?.progress;
+  if (!p) return;
+  p.label(t(key, { name }));
+  p.set(fraction);
+  if (typeof requestAnimationFrame === "function" && typeof document !== "undefined" && !document.hidden) await new Promise<void>((res) => requestAnimationFrame(() => setTimeout(res, 0)));
+  if (p.signal.aborted) throw p.signal.reason ?? new DOMException("Aborted", "AbortError");
+}
 
 function problemText(p: Problem) {
   return t("engine.text.problemAt", { line: p.line, col: p.col, message: p.message });
@@ -218,10 +244,15 @@ export const FORMATS: FormatDef[] = [
     exts: ["pdf"],
     group: "document",
     level: "페이지로 열기 · 텍스트 줄을 원래 글꼴 그대로 직접 편집(PDF 수술) · 고친 부분만 다시 쓰는 원래 형식 저장", // i18n: later
-    open: async (f) => {
+    open: async (f, ctx) => {
       // an .ai renamed to .pdf that has no PDF content would otherwise show only Illustrator's notice page
       if (await detectAiWithoutPdfContent(f.bytes)) return aiOpenNoPdf(f);
-      const { asset, pages } = await importPdf(f.bytes, f.name, "pdf");
+      const p = ctx?.progress;
+      const { asset, pages } = await importPdf(f.bytes, f.name, "pdf", {
+        signal: p?.signal,
+        // (a short document never shows it: the bar waits 0.3 s)
+        onPage: p && ((n, total) => (p.set((n - 1) / total), p.label(t("progress.open.pages", { name: f.name, n, total })))),
+      });
       return { pages, assets: { [asset.id]: asset }, message: tn("engine.open.pdf", pages.length) };
     },
   },
@@ -231,12 +262,16 @@ export const FORMATS: FormatDef[] = [
     exts: ["ai"],
     group: "document",
     level: "PDF 호환으로 저장된 파일 · 텍스트·패스를 직접 편집(레이어 이름 유지) · 고치면 AI 전용 데이터를 빼고 PDF 내용 기준으로 저장", // i18n: later
-    open: async (f) => {
+    open: async (f, ctx) => {
       if (!isPdf(f.bytes)) throw new Error(t("engine.ai.noCompatInfo"));
       // saved without "Create PDF Compatible File": the PDF part is only a notice page — the art is drawn from
       // Illustrator's native data (or, when that cannot be read, Illustrator's own small preview with the notice)
       if (await detectAiWithoutPdfContent(f.bytes)) return aiOpenNoPdf(f);
-      const { asset, pages } = await importPdf(f.bytes, f.name, "ai");
+      const p = ctx?.progress;
+      const { asset, pages } = await importPdf(f.bytes, f.name, "ai", {
+        signal: p?.signal,
+        onPage: p && ((n, total) => (p.set((n - 1) / total), p.label(t("progress.open.pages", { name: f.name, n, total })))),
+      });
       return { pages, assets: { [asset.id]: asset }, message: tn("engine.open.ai", pages.length) };
     },
   },
@@ -249,8 +284,10 @@ export const FORMATS: FormatDef[] = [
     saveAs: "docx",
     open: async (f, ctx) => {
       const report: OfficeImportReport & { blockItems: number[]; pictures: OfficePic[]; shapes: OfficePic[] } = { notesDropped: 0, blockItems: [], pictures: [], shapes: [], dml: docxDml, afterTableParas: true };
+      await step(ctx, "progress.open.parse", f.name, 0.1);
       const items = parseDocxFlow(f.bytes, report);
       const pics = picAssets(report.pictures);
+      await step(ctx, "progress.open.layout", f.name, 0.5);
       const pages = officePages(items, baseName(f.name), report.layout, report.lists, [...pics.placed, ...shapesPlaced(report.shapes)]);
       pages.forEach((p) => (p.source = { format: "docx", name: f.name }));
       // Office Surgeon: the original file and its block map (on the first page only) for a source-preserving save
@@ -278,8 +315,10 @@ export const FORMATS: FormatDef[] = [
         protection = { scheme: "hwpx-odf", secretId: rememberSecret(r.password) };
       }
       const report: OfficeImportReport & { sectionBlocks: { part: string; items: number[] }[]; pictures: OfficePic[]; shapes: OfficePic[] } = { notesDropped: 0, sectionBlocks: [], pictures: [], shapes: [] };
+      await step(ctx, "progress.open.parse", f.name, 0.1);
       const items = parseHwpxFlow(bytes, report);
       const pics = picAssets(report.pictures);
+      await step(ctx, "progress.open.layout", f.name, 0.5);
       const pages = officePages(items, baseName(f.name), report.layout, report.lists, [...pics.placed, ...shapesPlaced(report.shapes)]);
       pages.forEach((p) => (p.source = { format: "hwpx", name: f.name, ...(protection ? { protection } : {}) }));
       // Office Surgeon (stage 1: not for password-protected files, so no decrypted copy is ever kept)
@@ -305,6 +344,7 @@ export const FORMATS: FormatDef[] = [
       // formats, styles, lists, tables, sections, headers / footers, notes, pictures in the line; what it does not read
       // is named in the warnings. A file it cannot read so opens as text and tables, as before.
       let rich: Awaited<ReturnType<typeof import("./docRich").docRichOpen>> | null = null;
+      await step(ctx, "progress.open.parse", f.name, 0.1);
       try {
         rich = (await import("./docRich")).docRichOpen(f.bytes, f.name);
       } catch {
@@ -333,11 +373,12 @@ export const FORMATS: FormatDef[] = [
       return t("hwp5write.format.level2");
     },
     saveAs: "hwpx",
-    open: async (f) => {
+    open: async (f, ctx) => {
       // HWP 5.0 records → the HWPX package 한글 would save (io/formats/hwp5.ts), read by the HWPX importer: fonts,
       // sizes, paragraph shapes, tables, pictures, sections and 한글's own line layout come in as from HWPX. A file
       // the converter cannot read still opens as text and tables (hwpText, which also gives the not-HWP / encrypted
       // / distribution errors).
+      await step(ctx, "progress.open.parse", f.name, 0.1);
       let hwpx: Uint8Array | null = null;
       try {
         hwpx = hwp5ToHwpx(f.bytes);
@@ -352,6 +393,7 @@ export const FORMATS: FormatDef[] = [
       const report: OfficeImportReport & { sectionBlocks: { part: string; items: number[] }[]; pictures: OfficePic[]; shapes: OfficePic[] } = { notesDropped: 0, sectionBlocks: [], pictures: [], shapes: [] };
       const items = parseHwpxFlow(hwpx, report);
       const pics = picAssets(report.pictures);
+      await step(ctx, "progress.open.layout", f.name, 0.5);
       const pages = officePages(items, baseName(f.name), report.layout, report.lists, [...pics.placed, ...shapesPlaced(report.shapes)]);
       // saved as HWPX: the converted package is the Office Surgeon original, so a save keeps everything it holds
       // (styles, borders, tab and number shapes, 한글's line layout …) and rewrites only what was edited
@@ -439,7 +481,14 @@ export const FORMATS: FormatDef[] = [
     saveAs: "xlsx",
     open: async (f, ctx) => {
       // one sheet page per worksheet; the original workbook kept as an asset for a source-preserving save (Office Surgeon)
-      const book = openSheetBook(f.bytes, f.name, useLang.getState().lang, !ctx?.decrypted);
+      // read in steps: the screen stays alive and the bar says which sheet it is on ("시트 읽는 중 2/5")
+      const p = ctx?.progress;
+      const book = await openSheetBookAsync(f.bytes, f.name, useLang.getState().lang, !ctx?.decrypted, {
+        signal: p?.signal,
+        onStep: p && ((st) => (p.set(st.fraction), p.label(t("progress.open.sheets", { name: f.name, n: st.sheet, total: st.sheets })))),
+        // the app's own open (with its progress bar): the pages go into the store, which makes them read-only anyway
+        freeze: !!p,
+      });
       const warnings = book.truncated ? [t("engine.xlsx.truncated")] : [];
       const assets = book.asset ? { assets: { [book.asset.id]: book.asset } } : {};
       return { pages: book.pages, ...assets, mode: "DOCUMENT", warnings, message: t("engine.open.sheets", { fmt: "XLSX", sheets: book.sheets.length, pages: book.pages.length }) + (warnings.length ? " · " + warnings.join(" · ") : "") };
@@ -461,6 +510,7 @@ export const FORMATS: FormatDef[] = [
       }
       // (the XLS save reads the values as opened again through this same xlsPages, xlsWrite.ts)
       // (with its formatting — io/sheet/readXls.ts; a workbook that reader cannot follow: cell values only, with a warning)
+      await step(ctx, "progress.open.parse", f.name, 0.1);
       const { sheets, pages, warnings } = xlsPages(f.bytes, f.name, undefined, useLang.getState().lang);
       if (!sheets.length) throw new Error(t("engine.xls.noValues"));
       // the .xls itself: unedited, it saves as XLS byte for byte, with cell values edited they are written into it
@@ -478,6 +528,7 @@ export const FORMATS: FormatDef[] = [
     saveAs: "csv",
     open: async (f, ctx) => {
       if (ctx.asSource) return openTextLike(f, ctx, "csv-src");
+      await step(ctx, "progress.open.parse", f.name, 0.1);
       const r = importCsv(f.bytes, f.name);
       // a CSV opens as a sheet, as in Excel (the grid, formulas, sorting); its file text stays on the page for saving
       return { pages: csvAsSheet(r.pages), mode: "DOCUMENT", message: t("engine.open.csv", { rows: r.rows.toLocaleString(), cols: r.cols, pages: r.pages.length }) + (r.truncated ? " " + t("engine.open.csvTruncated") : "") };
@@ -492,6 +543,7 @@ export const FORMATS: FormatDef[] = [
     saveAs: "pptx",
     open: async (f, ctx) => {
       // a decrypted copy is not kept: its media are copies, so no picture keeps the plaintext package alive
+      await step(ctx, "progress.open.slides", f.name, 0.1);
       const r = importPptx(f.bytes, f.name, { copyMedia: !!ctx?.decrypted });
       const skipped = Object.entries(r.skipped).map(([k, v]) => `${k} ${v}`).join(", ");
       const note = skipped ? t("engine.pptx.skipped", { list: skipped }) : "";
@@ -521,6 +573,7 @@ export const FORMATS: FormatDef[] = [
       // styles and runs, shapes, pictures, tables, backgrounds, notes; what it does not read is named in the warnings.
       // A file it cannot read so opens as text, as before.
       let rich: Awaited<ReturnType<typeof import("./pptRich").pptRichOpen>> | null = null;
+      await step(ctx, "progress.open.slides", f.name, 0.1);
       try {
         rich = (await import("./pptRich")).pptRichOpen(f.bytes, f.name);
       } catch {
@@ -569,7 +622,7 @@ export const FORMATS: FormatDef[] = [
     exts: ["dxf"],
     group: "drawing",
     level: "도면 가져오기(ASCII·바이너리 DXF R12~2018): 레이어 켜기·끄기·잠금, 선·호·폴리선·스플라인을 편집 가능한 경로로, 글자·블록·해치·치수 · 오메 작업 파일로 저장(원본 보관)", // i18n: later
-    open: (f) => openCad(f),
+    open: async (f, ctx) => (await step(ctx, "progress.open.drawing", f.name, 0.1), openCad(f)),
   },
   {
     id: "dwg",
@@ -577,7 +630,7 @@ export const FORMATS: FormatDef[] = [
     exts: ["dwg"],
     group: "drawing",
     level: "도면 가져오기(DWG 2000·2004·2010·2013·2018, 2007은 DXF로): DXF와 같은 결과 — 레이어·선·글자·블록·해치·치수·배치 · 오메 작업 파일로 저장(원본 보관)", // i18n: later
-    open: (f) => openCad(f),
+    open: async (f, ctx) => (await step(ctx, "progress.open.drawing", f.name, 0.1), openCad(f)),
   },
   {
     id: "image",
@@ -585,7 +638,7 @@ export const FORMATS: FormatDef[] = [
     exts: ["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico", "avif"],
     group: "image",
     level: "캔버스에 이미지로 배치 (WebView2 디코딩)", // i18n: later
-    open: async (f) => {
+    open: async (f, ctx) => {
       if (isHeic(f.bytes)) throw new Error(heicMessage());
       const ext = extOf(f.name);
       const sniffed = imageMime(f.bytes);
@@ -594,6 +647,7 @@ export const FORMATS: FormatDef[] = [
       // SVG artwork opens as editable paths wherever it is opened from (the phone editor takes pages, not a picture
       // to place: a plain SVG failed there with "opens only as a picture"); one that needs more stays a picture
       if (mime === "image/svg+xml") {
+        await step(ctx, "progress.open.parse", f.name, 0.1);
         const { svgArtPage } = await import("../svgVectors");
         const page = svgArtPage(f.bytes, f.name);
         if (page) return { pages: [page], assets: {} };
@@ -626,7 +680,8 @@ export const FORMATS: FormatDef[] = [
     group: "image",
     level: "픽셀·텍스트·고급 개체 레이어(마스크 반영, 그룹 이름) 편집 → PSD로 다시 저장 (편집하지 않은 레이어·효과·조정·텍스트 정보는 원본 바이트 그대로)", // i18n: later
     saveAs: "psd",
-    open: async (f) => {
+    open: async (f, ctx) => {
+      await step(ctx, "progress.open.layers", f.name, 0.1);
       const asset = makeAsset(f.bytes, "image/vnd.adobe.photoshop", f.name);
       const r = importPsdPage(f.bytes, f.name, baseName(f.name), asset);
       registerDerived(asset.hash, [r.page]); // unedited tiles need not be stored in .omw (io/omwDerive.ts)

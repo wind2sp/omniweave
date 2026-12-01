@@ -699,11 +699,19 @@ export function pdfTextItems(hash: string, pageIndex: number): Promise<PdfTextIt
 }
 
 
-export async function importPdf(bytes: Uint8Array, name: string, format: "pdf" | "ai" = "pdf"): Promise<{ asset: AssetRef; pages: Page[] }> {
+export async function importPdf(
+  bytes: Uint8Array,
+  name: string,
+  format: "pdf" | "ai" = "pdf",
+  opts: { onPage?: (n: number, total: number) => void; signal?: AbortSignal } = {},
+): Promise<{ asset: AssetRef; pages: Page[] }> {
   const asset = makeAsset(bytes, "application/pdf", name);
   const pdf = await openPdf(asset.hash);
   const pages: Page[] = [];
   for (let i = 0; i < pdf.numPages; i++) {
+    // a long document says which page it is on and can be stopped between pages (the open's Cancel)
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new DOMException("Aborted", "AbortError");
+    opts.onPage?.(i + 1, pdf.numPages);
     const p = await pdf.getPage(i + 1);
     const vp = p.getViewport({ scale: PDF_UNIT });
     const page = newPage("PDF", Math.round(vp.width), Math.round(vp.height), t("engine.default.pageOfFile", { title: name, page: i + 1 }));

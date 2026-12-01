@@ -9,5 +9,14 @@
   "progress.matte.person": "사람 윤곽을 다듬는 중…",
   "progress.matte.refine": "가장자리를 다듬는 중…",
   "progress.matte.hq": "고품질 모델로 윤곽을 찾는 중…",
-  "progress.matte.hqCpu": "고품질 모델로 윤곽을 찾는 중… CPU로 처리해 20초 넘게 걸릴 수 있습니다"
+  "progress.matte.hqCpu": "고품질 모델로 윤곽을 찾는 중… CPU로 처리해 20초 넘게 걸릴 수 있습니다",
+  "progress.open.sheets": "{name} · 시트 읽는 중 {n}/{total}",
+  "progress.open.prepare": "{name} · 화면 준비하는 중…",
+  "progress.open.pages": "{name} · 페이지 읽는 중 {n}/{total}",
+  "progress.open.parse": "{name} · 내용 읽는 중…",
+  "progress.open.layout": "{name} · 쪽 나누는 중…",
+  "progress.open.slides": "{name} · 슬라이드 읽는 중…",
+  "progress.open.layers": "{name} · 레이어 읽는 중…",
+  "progress.open.drawing": "{name} · 도면 읽는 중…",
+  "progress.open.generic": "여는 중…"
 }

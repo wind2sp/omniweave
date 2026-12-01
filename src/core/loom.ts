@@ -342,13 +342,28 @@ export function docExtras(doc: object): Record<string, unknown> {
   return out;
 }
 
+/**
+ * Hash of a page without its objects. A page in the store is frozen (immer), so its hash is kept with it: the history
+ * computes the root after every change, and a big sheet page (hundreds of thousands of cells) took ~0.4 s each time
+ * to stringify. Only kept for a page that cannot change under it (frozen, and its sheet and cells too).
+ */
+const restMemo = new WeakMap<object, string>();
+function pageRestHash(p: Page): string {
+  const fixed = Object.isFrozen(p) && (!p.sheet || (Object.isFrozen(p.sheet) && Object.isFrozen(p.sheet.cells)));
+  const hit = fixed ? restMemo.get(p) : undefined;
+  if (hit !== undefined) return hit;
+  const { nodes: _nodes, ...rest } = p;
+  const h = hashString(JSON.stringify(rest));
+  if (fixed) restMemo.set(p, h);
+  return h;
+}
+
 /** Root address of a whole document — equal documents have equal roots. */
 export function documentRoot(doc: OmwDocument): string {
   const parts: string[] = [];
   for (const p of [...doc.masters, ...doc.pages]) {
-    const { nodes, ...rest } = p;
-    parts.push(hashString(JSON.stringify(rest)));
-    for (const n of nodes) parts.push(nodeHash(n));
+    parts.push(pageRestHash(p));
+    for (const n of p.nodes) parts.push(nodeHash(n));
   }
   parts.push(hashString(JSON.stringify(doc.assets)));
   // extension fields count only when present, so documents without them keep their root

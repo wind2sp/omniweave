@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { closeBackstage } from "./Backstage";
+import { useUI } from "./uiStore";
 import type { PageKind } from "../../core/types";
 import { t as tr, useLang, useT } from "../../i18n";
 import { isTauri } from "../../io/platform";
@@ -134,7 +135,18 @@ function RecentCard({ f, index }: { f: RecentFile; index: number }) {
   const lang = useLang((s) => s.lang);
   return (
     <div className={cx("recent-card", f.pinned && "pinned")} style={{ ["--i" as any]: Math.min(index, 12) }}>
-      <button type="button" className="recent-open" data-card title={isHandlePath(f.path) ? f.name : f.path} onClick={() => void openRecentFile(f.path)}>
+      <button
+        type="button"
+        className="recent-open"
+        data-card
+        title={isHandlePath(f.path) ? f.name : f.path}
+        onClick={() => {
+          // the start screen steps aside first (as 파일 › 최근 항목 and Ctrl+O do): the open's progress bar and its line
+          // in the status bar are seen while a big file reads, not hidden under this screen
+          useUI.getState().set({ welcome: false });
+          void openRecentFile(f.path);
+        }}
+      >
         <span className="recent-thumb">
           {f.thumb ? <img src={f.thumb} alt="" /> : <span className={cx("recent-ph", badgeTone(f.format))}>{f.format.toUpperCase()}</span>}
           <span className={cx("fmt-badge", badgeTone(f.format))}>{f.format.toUpperCase()}</span>

@@ -4,6 +4,7 @@
 // Android streams it from there (SharePlugin.kt). In a browser: Web Share, else a download.
 
 import { isTauri, saveFile } from "../../io/platform";
+import { isAndroid } from "../../web/device";
 
 export function mimeOf(name: string): string {
   const ext = name.toLowerCase().split(".").pop() ?? "";
@@ -65,9 +66,24 @@ export async function shareFile(name: string, bytes: Uint8Array): Promise<void> 
 }
 
 /** "Save as copy": the system's save picker, then the bytes into the picked document. Returns false when cancelled. */
+/** Extensions Android's own type table knows, with its type for them. */
+const ANDROID_KNOWN = new Set(["pdf", "jpg", "jpeg", "png", "webp", "gif", "zip", "docx", "pptx", "xlsx", "svg"]);
+
+/**
+ * The type Android's save screen is opened with. A type it can tell the extension of, or application/octet-stream:
+ * for any other ("*\/*", what the dialog plugin falls back to for an extension it does not know, such as .hwpx)
+ * Android cannot split the name, and a second "omni-sample.hwpx" in the same folder became "omni-sample.hwpx (1)" —
+ * not a .hwpx any more (QA p-doc-hwpx-format, Android 11-30). With these it is "omni-sample (1).hwpx".
+ */
+export function androidSaveMime(name: string): string {
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  return ANDROID_KNOWN.has(ext) ? mimeOf(name) : "application/octet-stream";
+}
+
 export async function saveCopy(name: string, bytes: Uint8Array): Promise<boolean> {
   const ext = name.split(".").pop() ?? "bin";
-  const filters = [{ name: ext.toUpperCase(), extensions: [ext] }];
+  // (the dialog plugin on Android takes a type as an "extension" with a slash in it)
+  const filters = [{ name: ext.toUpperCase(), extensions: [isTauri && isAndroid() ? androidSaveMime(name) : ext] }];
   if (isTauri) {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const uri = await save({ defaultPath: name, filters });

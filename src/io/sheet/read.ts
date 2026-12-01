@@ -188,8 +188,131 @@ const strip = <T extends object>(o: T): T => {
   return o;
 };
 
+/** How far reading a workbook is: the worksheet being read (1-based, of `sheets`) and the whole job (0..1). */
+export interface ReadStep {
+  sheet: number;
+  sheets: number;
+  fraction: number;
+}
+
+/** Rows are parsed in pieces of about this many characters of XML (a piece is a moment of work, then a pause). */
+const ROW_PIECE = 512 * 1024;
+
+/**
+ * A worksheet's XML split for reading: the sheet without its rows (`head`: everything else, sheetData left empty) and
+ * the rows themselves in pieces of whole <row> elements, each a small document of its own with the root element's
+ * namespace declarations, so each piece parses exactly as it would inside the whole sheet. Reading pieces keeps the
+ * one big parse (seconds on a big sheet) from holding the screen, and the rest of the sheet (columns, merges,
+ * conditional formats…) is looked up in a small document instead of one holding every cell. null when the sheet is
+ * not plain enough to cut safely (CDATA or comments among the rows, no sheetData): it is then parsed whole, as before.
+ */
+export function splitSheetXml(xml: string, piece = ROW_PIECE): { head: string; rows: string[] } | null {
+  const open = /<((?:[\w.-]+:)?)sheetData\b[^>]*?(\/?)>/.exec(xml);
+  if (!open) return null;
+  const prefix = open[1];
+  if (open[2]) return { head: xml, rows: [] };
+  const bodyStart = open.index + open[0].length;
+  const closeTag = `</${prefix}sheetData>`;
+  const close = xml.indexOf(closeTag, bodyStart);
+  if (close < 0) return null;
+  const body = xml.slice(bodyStart, close);
+  if (body.includes("<![CDATA[") || body.includes("<!--")) return null;
+  // the root element's start tag (after the declaration / processing instructions / comments)
+  const root = /<([A-Za-z_][\w.-]*(?::[\w.-]+)?)(\s[^>]*)?>/.exec(xml.slice(0, open.index).replace(/<[?!][^>]*>/g, (m) => " ".repeat(m.length)));
+  if (!root || root[0].endsWith("/>")) return null;
+  const head = xml.slice(0, open.index) + `<${prefix}sheetData/>` + xml.slice(close + closeTag.length);
+  const pre = `<${root[1]}${root[2] ?? ""}><${prefix}sheetData>`, post = `</${prefix}sheetData></${root[1]}>`;
+  const endRow = `</${prefix}row>`;
+  const rows: string[] = [];
+  for (let at = 0; at < body.length; ) {
+    let end = body.length;
+    if (at + piece < body.length) {
+      const k = body.indexOf(endRow, at + piece);
+      if (k >= 0) end = k + endRow.length;
+    }
+    rows.push(pre + body.slice(at, end) + post);
+    at = end;
+  }
+  return { head, rows };
+}
+
+const parsedBadly = (d: Document) => !d.documentElement || d.documentElement.localName === "parsererror" || d.getElementsByTagName("parsererror").length > 0;
+
 /** Read every worksheet of a workbook. `lang` = the reader's locale (built-in date formats 14, 22…). */
 export function readXlsx(bytes: Uint8Array, lang: SheetLang = "en", book = "book"): ReadResult {
+  const steps = readXlsxSteps(bytes, lang, book);
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+
+/** Yield to the event loop (a macrotask: input, painting and the progress bar get their turn). */
+const pause = () =>
+  new Promise<void>((res) => {
+    if (typeof MessageChannel === "function") {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => {
+        ch.port1.close();
+        res();
+      };
+      ch.port2.postMessage(0);
+    } else setTimeout(res, 0);
+  });
+
+/**
+ * readXlsx with pauses: the same reading (the same result, cell for cell), but the main thread is given back every
+ * `sliceMs` so the screen stays alive, `onStep` reports how far it is ("시트 읽는 중 2/5") and `signal` stops it
+ * (rejects with the signal's reason, or an AbortError).
+ */
+export async function readXlsxAsync(
+  bytes: Uint8Array,
+  lang: SheetLang = "en",
+  book = "book",
+  opts: { onStep?: (s: ReadStep) => void; signal?: AbortSignal; sliceMs?: number } = {},
+): Promise<ReadResult> {
+  const steps = readXlsxSteps(bytes, lang, book);
+  const slice = opts.sliceMs ?? 40;
+  let t0 = performance.now();
+  for (;;) {
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new DOMException("Aborted", "AbortError");
+    const s = steps.next();
+    if (s.done) return s.value;
+    opts.onStep?.(s.value);
+    if (performance.now() - t0 >= slice) {
+      await pause();
+      t0 = performance.now();
+    }
+  }
+}
+
+/**
+ * Freeze every cell of these sheets (and each sheet's cell map), with pauses. The store freezes a document's objects
+ * when they come in (immer) by walking every one of them in one go — 0.7 s for 640 000 cells, all of it holding the
+ * screen; cells already frozen are not walked again. Done here, a slice at a time, the open stays alive meanwhile.
+ * The cells are not changed (only made read-only, as they become in the store anyway).
+ */
+export async function freezeSheetCells(sheets: readonly SheetData[], opts: { signal?: AbortSignal; sliceMs?: number } = {}): Promise<void> {
+  const slice = opts.sliceMs ?? 40;
+  let t0 = performance.now(), n = 0;
+  for (const sh of sheets) {
+    for (const c of Object.values(sh.cells)) {
+      Object.freeze(c);
+      if ((++n & 4095) === 0 && performance.now() - t0 >= slice) {
+        await pause();
+        if (opts.signal?.aborted) throw opts.signal.reason ?? new DOMException("Aborted", "AbortError");
+        t0 = performance.now();
+      }
+    }
+    Object.freeze(sh.cells);
+  }
+}
+
+/**
+ * The reader itself, as steps: it yields after each piece of rows (readXlsx runs it straight through). `piece` sets
+ * the size of a piece (0: every sheet in one parse, as before the pieces — the tests compare the two).
+ */
+export function* readXlsxSteps(bytes: Uint8Array, lang: SheetLang = "en", book = "book", piece = ROW_PIECE): Generator<ReadStep, ReadResult, void> {
   const files = unzipSync(bytes, { filter: (f) => /\.(xml|rels)$/i.test(f.name) || /^xl\/media\//i.test(f.name) });
   const read = (p: string) => (files[p] ? strFromU8(files[p]) : undefined);
   const wbXml = read("xl/workbook.xml");
@@ -317,11 +440,27 @@ export function readXlsx(bytes: Uint8Array, lang: SheetLang = "en", book = "book
   const out: SheetData[] = [];
   let truncated = false;
   let total = 0;
-  sheetEls.forEach((s, si) => {
-    const path = rels.get(attr(s, "id") ?? "") ?? `xl/worksheets/sheet${si + 1}.xml`;
+  // progress: by the size of each worksheet's XML (what the time goes into)
+  const paths = sheetEls.map((s, si) => rels.get(attr(s, "id") ?? "") ?? `xl/worksheets/sheet${si + 1}.xml`);
+  const sizes = paths.map((p) => files[p]?.length ?? 0);
+  const work = sizes.reduce((a, b) => a + b, 0) || 1;
+  const sheetCount = sizes.filter(Boolean).length;
+  let done = 0, nth = 0;
+  yield { sheet: 1, sheets: sheetCount, fraction: 0 };
+  for (let si = 0; si < sheetEls.length; si++) {
+    const s = sheetEls[si];
+    const path = paths[si];
     const xml = read(path);
-    if (!xml) return; // chart sheets, dialog sheets
-    const doc = parseXml(xml);
+    if (!xml) continue; // chart sheets, dialog sheets
+    nth++;
+    const split = piece > 0 ? splitSheetXml(xml, piece) : null;
+    let doc = parseXml(split ? split.head : xml);
+    let rowPieces = split?.rows ?? [];
+    if (split && parsedBadly(doc)) {
+      // not cut cleanly after all: the whole sheet in one parse, as before
+      doc = parseXml(xml);
+      rowPieces = [];
+    }
     const root = doc.documentElement;
     const used = new Map<number, number>([[0, 0]]); // workbook xf → sheet style index
     const styles: SheetStyle[] = [xfs[0]];
@@ -417,12 +556,13 @@ export function readXlsx(bytes: Uint8Array, lang: SheetLang = "en", book = "book
     if (Object.keys(colLevel).length) sh.colLevel = colLevel;
     if (Object.keys(colS).length) sh.colS = colS;
     // cells
-    const hiddenRows: number[] = [];
-    const rowS: Record<number, number> = {};
-    const sharedF = new Map<string, { f: string; r: number; c: number }>();
-    const sheetData = child(root, "sheetData");
+    let hiddenRows: number[] = [];
+    let rowS: Record<number, number> = {};
+    let sharedF = new Map<string, { f: string; r: number; c: number }>();
     let autoRow = 0;
-    for (const r of sheetData ? children(sheetData, "row") : []) {
+    let anySpill = false;
+    const readRows = (rowEls: Element[]) => {
+    for (const r of rowEls) {
       const rn = Number(attr(r, "r") ?? autoRow + 1) - 1;
       autoRow = rn + 1;
       const ht = attr(r, "ht");
@@ -474,7 +614,10 @@ export function readXlsx(bytes: Uint8Array, lang: SheetLang = "en", book = "book
             if (text) cell.f = text;
           } else if (text) cell.f = text;
           // array formula: dynamic (cm = dynamic array metadata) or legacy Ctrl+Shift+Enter
-          if (ft === "array" && text) cell.spill = attr(fEl, "ref") ?? addr(rn, col);
+          if (ft === "array" && text) {
+            cell.spill = attr(fEl, "ref") ?? addr(rn, col);
+            anySpill = true;
+          }
           if (ft === "array" && text && attr(c, "cm") == null) cell.cse = true;
           if (ft === "dataTable" && attr(fEl, "ref"))
             cell.dt = { ref: attr(fEl, "ref")!, r1: attr(fEl, "r1") ?? "", ...(attr(fEl, "r2") ? { r2: attr(fEl, "r2")! } : {}), ...(/^(1|true)$/.test(attr(fEl, "dt2D") ?? "") ? { dt2D: true } : {}), ...(/^(1|true)$/.test(attr(fEl, "dtr") ?? "") ? { dtr: true } : {}) };
@@ -484,9 +627,47 @@ export function readXlsx(bytes: Uint8Array, lang: SheetLang = "en", book = "book
       }
       if (truncated) break;
     }
+    };
+    const before: { total: number; truncated: boolean } = { total, truncated };
+    const sheetDone = done;
+    if (rowPieces.length) {
+      const all = rowPieces.reduce((a, p) => a + p.length, 0) || 1;
+      let got = 0, bad = false;
+      for (const piece of rowPieces) {
+        const pd = parseXml(piece);
+        if (parsedBadly(pd)) {
+          bad = true;
+          break;
+        }
+        const sd = child(pd.documentElement, "sheetData");
+        readRows(sd ? children(sd, "row") : []);
+        got += piece.length;
+        yield { sheet: nth, sheets: sheetCount, fraction: (sheetDone + (sizes[si] * got) / all) / work };
+        if (truncated) break;
+      }
+      if (bad) {
+        // a piece that does not parse on its own: the sheet's rows again from one parse of the whole sheet, as before
+        sh.cells = {};
+        sh.rowH = {};
+        delete sh.rowAuto;
+        delete sh.rowLevel;
+        hiddenRows = [];
+        rowS = {};
+        sharedF = new Map();
+        autoRow = 0;
+        anySpill = false;
+        ({ total, truncated } = before);
+        const whole = child(parseXml(xml).documentElement, "sheetData");
+        readRows(whole ? children(whole, "row") : []);
+      }
+    } else {
+      const sheetData = child(root, "sheetData");
+      readRows(sheetData ? children(sheetData, "row") : []);
+    }
+    done = sheetDone + sizes[si];
     if (hiddenRows.length) sh.hiddenRows = hiddenRows;
     if (Object.keys(rowS).length) sh.rowS = rowS;
-    markSpills(sh);
+    if (anySpill) markSpills(sh); // (only cells with an array formula spill)
     if (splitRaw) {
       const { ys, xs, tl } = splitRaw;
       let rows = 0, cols = 0;
@@ -553,7 +734,7 @@ export function readXlsx(bytes: Uint8Array, lang: SheetLang = "en", book = "book
     sh.xf = [0];
     for (const [x, k] of used) sh.xf[k] = x;
     out.push(sh);
-  });
+  }
   readSlicers(out, read); // slicers on tables and pivot tables (io/sheet/slicers.ts)
   return { sheets: out, truncated };
 }

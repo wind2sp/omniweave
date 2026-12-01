@@ -5197,24 +5197,45 @@ body.resizing .splitter::after {
 .progress-slot > * {
   background: var(--bg-0);
   opacity: 0;
-  animation: progress-show 1ms linear both;
+  /* two animations: the opacity one alone runs on the compositor (an animation that also changes pointer-events is
+     run on the main thread, so a long synchronous open never showed the bar — 2026-11-29) */
+  animation:
+    progress-show 1ms linear both,
+    progress-arm 1ms step-end both;
 }
 .progress-slot > .progress-track {
   margin: 0 4px 0 0;
-  box-shadow: 0 0 0 4px var(--bg-0), -8px 0 0 4px var(--bg-0);
+  /* an opaque track over the status bar's own items (its tint alone let their text show through the bar): the base
+     colour underneath, the tint as an inset shadow over it, and a wider rim of the base colour around */
+  background: var(--bg-0);
+  box-shadow:
+    inset 0 0 0 4px color-mix(in srgb, var(--text) 16%, transparent),
+    0 0 0 8px var(--bg-0),
+    -8px 0 0 8px var(--bg-0);
   animation-delay: 300ms;
 }
 .progress-text,
 .progress-cancel {
   animation-delay: 2s;
 }
+/* work the person is waiting on (opening a file): the line and Cancel come with the bar */
+.progress-slot.prompt > .progress-text,
+.progress-slot.prompt > .progress-cancel {
+  animation-delay: 300ms;
+}
 @keyframes progress-show {
   from {
     opacity: 0;
-    pointer-events: none;
   }
   to {
     opacity: 1;
+  }
+}
+@keyframes progress-arm {
+  from {
+    pointer-events: none;
+  }
+  to {
     pointer-events: auto;
   }
 }
@@ -5280,6 +5301,76 @@ body.resizing .splitter::after {
 .progress-cancel:hover {
   background: var(--bg-3);
   border-color: var(--line-3);
+}
+
+/* ───────── opening a file: the card in the middle of the work area (shell/OpenProgressCard.tsx) ─────────
+   The work area dims a little and a card says which file, which step, how far, with a wide bar and Cancel. Shown after
+   0.3 s by opacity animations only (and the bar by transform), so it shows and moves while a reader holds the main
+   thread; pointer-events are armed by an animation of their own (an animation that also changes pointer-events runs
+   on the main thread). Calm: one accent (the bar), hairlines, the pop shadow; no gradient, glow or glass. */
+.open-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--scrim);
+  opacity: 0;
+  pointer-events: none;
+  animation:
+    progress-show var(--dur-2) var(--ease) 300ms both,
+    progress-arm 1ms step-end 300ms both;
+}
+.open-card {
+  width: min(100%, calc(420px * var(--ui-scale)));
+  padding: 18px 20px 16px;
+  border-radius: var(--r-lg);
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-pop);
+}
+.open-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.open-card-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.open-card-pct {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+.open-card-step {
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.progress-track.open-card-bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 14px;
+  border-radius: var(--r-sm);
+}
+.open-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 /* ───────── motion preference ───────── */

@@ -101,7 +101,7 @@ export function PhoneDesk({ file, command, onExit }: PhoneDeskProps) {
         // (once, also when React runs the start-up effect twice in development)
         if (started) return !command;
         started = true;
-        const [{ openInTab, fitCurrent }, { useUI }, { askPasswordDialog }] = await Promise.all([import("../actions"), import("../shell/uiStore"), import("../shell/SecurityDialogs")]);
+        const [{ openWithProgress, fitCurrent }, { useUI }, { askPasswordDialog }] = await Promise.all([import("../actions"), import("../shell/uiStore"), import("../shell/SecurityDialogs")]);
         // panels start closed: the page gets the whole width (they open over it from the rails)
         // (and no rulers: on a phone they take a tenth of the width; 보기 ▸ 눈금자 brings them back)
         useUI.getState().set({ leftOpen: false, rightOpen: false, welcome: false, rulers: false });
@@ -116,7 +116,9 @@ export function PhoneDesk({ file, command, onExit }: PhoneDeskProps) {
             }
             return askPasswordDialog(req);
           });
-          await openInTab(file);
+          // the same progress line and Cancel as the PC's open (a big workbook says which sheet it is on), and a reason
+          // when it does not open
+          await openWithProgress(file);
           setPasswordAsker(askPasswordDialog);
           opened.current = (await import("../../core/store")).useStore.getState().doc;
         }

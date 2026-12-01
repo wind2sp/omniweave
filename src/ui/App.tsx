@@ -12,7 +12,7 @@ import { activeSessionId, claimTab, isPristineActive, newSession } from "../core
 import { anyDirty, confirmAllSaved } from "./tabs";
 import { TabDialogs } from "./shell/TabDialogs";
 import { isTauri } from "../io/platform";
-import { fitCurrent, viewIsFitted, isDocProtected, openAndRemember, openDemoIfRequested, openInTab, openStartupFile } from "./actions";
+import { fitCurrent, viewIsFitted, isDocProtected, openAndRemember, openDemoIfRequested, openWithProgress, openStartupFile } from "./actions";
 import { dropClaimed, droppedFiles } from "./fileDrop";
 import { CanvasView } from "./CanvasView";
 import { NotesPane, SlideSorter } from "./shell/SlideMode";
@@ -33,6 +33,7 @@ import { useSurface } from "./ribbonTabs";
 import { RightDock } from "./shell/RightDock";
 import { useGlobalShortcuts } from "./shell/shortcuts";
 import { StatusBar } from "./shell/StatusBar";
+import { OpenProgressCard } from "./shell/OpenProgressCard";
 import { ToolsDialog } from "./shell/ToolsDialog";
 import { ShellDialogs } from "./shell/ShellDialogs";
 import { DocStyleDialogs } from "./shell/StyleDialogs";
@@ -236,7 +237,7 @@ export function App({ phone }: { phone?: PhoneDeskMode } = {}) {
         });
       return;
     }
-    Promise.all([openStartupFile(), openDemoIfRequested(), openLaunchedFiles((f) => openInTab(f))])
+    Promise.all([openStartupFile(), openDemoIfRequested(), openLaunchedFiles((f) => openWithProgress(f))])
       .catch(() => {})
       .finally(() => {
         if (!restored && isPristine(S().doc)) {
@@ -383,6 +384,8 @@ export function App({ phone }: { phone?: PhoneDeskMode } = {}) {
             <CanvasView />
           )}
           {cadOn && <CadCommandLine />}
+          {/* opening a file: its progress as a card in the middle of the work area */}
+          <OpenProgressCard />
         </div>
         {reading ? null : ui.rightOpen ? (
           <>

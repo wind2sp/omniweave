@@ -389,16 +389,49 @@ export function findParagraph(paraId: string): { pageId: string; nodeId: string;
   return null;
 }
 
-/** Enter in a paragraph (the phone's keyboard): split it at `offset`; the new paragraph's id (it may flow to the next page). */
-export function splitParagraphAt(nodeId: string, para: number, offset: number): string | null {
-  let newId: string | null = null;
+/**
+ * Enter in a paragraph (the phone's keyboard): split it at `offset`; the new paragraph's id (it may flow to the next
+ * page) and where typing goes on in it — after its list number when it is the next item of a list.
+ */
+export function splitParagraphAt(nodeId: string, para: number, offset: number): { id: string; caret: number } | null {
+  let out: { id: string; caret: number } | null = null;
+  const s = S();
+  const n0 = findPage(s.doc, s.pageId)?.nodes.find((n) => n.id === nodeId);
+  // the document's own list definitions and the numbers reached before this text (the PC editor's ListCtx): without
+  // them the next item was numbered with the built-in list — 'iii.' after the DOCX's "2) 각주 번호 필드" (QA p-doc-enter)
+  const lc = n0?.type === "TEXT" ? { defs: n0.lists, seed: RT.listSeedBefore(s.doc.pages, nodeId) } : {};
   const ok = editParas(nodeId, t("mobile.of.h.newPara"), (paras) => {
     if (!paras[para]) return null;
-    const r = RT.splitParagraph(paras, { p: para, o: offset });
-    newId = r.paras[r.pos.p]?.id ?? null;
+    const r = RT.splitParagraph(paras, { p: para, o: offset }, { lc });
+    const id = r.paras[r.pos.p]?.id;
+    out = id ? { id, caret: r.pos.o } : null;
     return r.paras;
   });
-  return ok ? newId : null;
+  return ok ? out : null;
+}
+
+/** The list number at the start of a paragraph ("2) ", "• ", "1.1. "), "" when it has none: drawn before the on-page
+ *  field, not in it — the person cannot type before it or into it (Word: the number is not text). */
+export function paragraphMarker(n: TextNode, para: number): string {
+  const p = n.paragraphs[para];
+  return p ? RT.paraText(p).slice(0, RT.markerLength(p)) : "";
+}
+
+/**
+ * Backspace at the start of a list item's text (Word): the number goes — the paragraph leaves the list (the PC
+ * editor's list toggle: its marker removed, the items after it renumbered) — and nothing of the number is left as text.
+ */
+export function leaveList(nodeId: string, para: number): boolean {
+  const s = S();
+  const n0 = findPage(s.doc, s.pageId)?.nodes.find((n) => n.id === nodeId);
+  if (n0?.type !== "TEXT") return false;
+  const lc = { defs: n0.lists, seed: RT.listSeedBefore(s.doc.pages, nodeId) };
+  return editParas(nodeId, t("paragraph.hist.list"), (paras) => {
+    const p = paras[para];
+    if (!p || !RT.markerLength(p)) return null;
+    if (p.list) return RT.applyList(paras, para, para, p.list.def, lc).paras;
+    return RT.isList(p.role) ? RT.toggleList(paras, para, para, p.role).paras : null;
+  });
 }
 
 /** A paragraph's alignment (왼쪽 · 가운데 · 오른쪽 · 양쪽). */

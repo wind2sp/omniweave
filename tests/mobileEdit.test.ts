@@ -333,7 +333,7 @@ describe("phone office commands", () => {
     const ses = await openForEdit("omni-sample.docx", read("qa/samples/doc-features/omni-sample.docx"));
     const { n, i } = firstBody();
     const before = paragraphText(n, i);
-    const id = splitParagraphAt(n.id, i, 5);
+    const id = splitParagraphAt(n.id, i, 5)?.id;
     expect(id).toBeTruthy();
     const at = findParagraph(id!)!;
     expect(at).toBeTruthy();
@@ -355,6 +355,83 @@ describe("phone office commands", () => {
     // the first part stays a paragraph of its own
     expect(x.split(MARK).length).toBe(2);
   });
+
+  // (QA p-doc-enter on Android: Enter at the end of the list item "2) 각주 번호 필드" — the new item was numbered with the
+  // built-in list's level 3 ('iii.', not the document's own '3)'), the caret put before its number, and what was
+  // typed then went in front of it: the number saved as letters, 'PN…iii.')
+  it("DOCX: Enter at the end of a list item → the next item in the document's own numbering, the caret after it", async () => {
+    const { splitParagraphAt, findParagraph } = await import("../src/ui/mobile/editor/ops");
+    const ses = await openForEdit("omni-sample.docx", read("qa/samples/doc-features/omni-sample.docx"));
+    let n: TextNode | undefined, i = -1;
+    for (const p of S().doc.pages)
+      for (const x of p.nodes)
+        if (x.type === "TEXT" && i < 0) {
+          const k = x.paragraphs.findIndex((q) => paragraphText(x, x.paragraphs.indexOf(q)).startsWith("2) 각주 번호 필드"));
+          if (k >= 0) (n = x, i = k, S().set({ pageId: p.id }));
+        }
+    expect(n).toBeTruthy();
+    const end = paragraphText(n!, i).length;
+    const r = splitParagraphAt(n!.id, i, end)!;
+    expect(r).toBeTruthy();
+    const at = findParagraph(r.id)!;
+    S().set({ pageId: at.pageId });
+    const nn = S().doc.pages.find((p) => p.id === at.pageId)!.nodes.find((x) => x.id === at.nodeId) as TextNode;
+    expect(paragraphText(nn, at.para)).toBe("3) ");
+    expect(r.caret).toBe(3);
+    // what is typed goes in after the number (the field puts the caret at r.caret)
+    expect(editParagraph(nn.id, at.para, { text: "3) " + MARK })).toBe(true);
+    const out = await produce("same", ses, () => true);
+    const { unzipSync, strFromU8 } = await import("fflate");
+    const x = strFromU8(unzipSync(out.bytes)["word/document.xml"]);
+    const p = (x.match(/<w:p[ >][\s\S]*?<\/w:p>/g) ?? []).find((q) => q.includes(MARK))!;
+    expect(p).toMatch(/<w:ilvl w:val="2"\/>/);
+    const t = [...p.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join("");
+    expect(t).toBe(MARK);
+  });
+
+  // (QA p-doc-list-start: the field showed the number as text, the caret could go before it, and what was typed there
+  // made the number letters — Android saved 'PEQ75H2) 각주 번호 필드'. The field now holds the text after the number:
+  // it writes "number + its letters"; Backspace at their start takes the paragraph out of the list, as Word does)
+  for (const ext of ["docx", "hwpx"] as const)
+    it(`${ext.toUpperCase()}: a list item typed at its start keeps its number as numbering; Backspace there leaves the list`, async () => {
+      const { paragraphMarker, leaveList } = await import("../src/ui/mobile/editor/ops");
+      const ses = await openForEdit(`omni-sample.${ext}`, read(`qa/samples/doc-features/omni-sample.${ext}`));
+      const find = () => {
+        for (const p of S().doc.pages)
+          for (const x of p.nodes)
+            if (x.type === "TEXT") {
+              const k = x.paragraphs.findIndex((q, i) => paragraphText(x, i).includes("각주 번호 필드"));
+              if (k >= 0) return (S().set({ pageId: p.id }), { n: x, i: k });
+            }
+        throw new Error("no list item");
+      };
+      let { n, i } = find();
+      const mk = paragraphMarker(n, i);
+      expect(mk).toMatch(/^\S+ $/);
+      const rest = paragraphText(n, i).slice(mk.length);
+      // the field's letters after the number, the word typed at their start
+      expect(editParagraph(n.id, i, { text: mk + MARK + rest })).toBe(true);
+      ({ n, i } = find());
+      expect(paragraphMarker(n, i)).toBe(mk);
+      const out1 = await produce("same", ses, () => true);
+      const { unzipSync, strFromU8 } = await import("fflate");
+      const z1 = unzipSync(out1.bytes);
+      if (ext === "docx") {
+        const p = (strFromU8(z1["word/document.xml"]).match(/<w:p[ >][\s\S]*?<\/w:p>/g) ?? []).find((q) => q.includes(MARK))!;
+        expect(p).toMatch(/<w:numPr>/);
+        expect([...p.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join("")).toBe(MARK + rest);
+      } else {
+        const sec = Object.keys(z1).filter((k) => /Contents\/section\d+\.xml$/.test(k)).map((k) => strFromU8(z1[k])).join("");
+        const p = (sec.match(/<hp:p [\s\S]*?<\/hp:p>/g) ?? []).find((q) => q.includes(MARK))!;
+        expect([...p.matchAll(/<hp:t>([^<]*)<\/hp:t>/g)].map((m) => m[1]).join("")).toBe(MARK + rest);
+      }
+      // Backspace at the start of its text: out of the list, no number left as letters
+      expect(leaveList(n.id, i)).toBe(true);
+      ({ n, i } = find());
+      expect(paragraphMarker(n, i)).toBe("");
+      expect(n.paragraphs[i].list).toBeFalsy();
+      expect(paragraphText(n, i)).toBe(MARK + rest);
+    });
 
   it("PPTX: a slide added on the phone, then 원래 형식 is still the deck's PPTX", async () => {
     const { saveTargets, sourcePageOf } = await import("../src/ui/mobile/editor/session");

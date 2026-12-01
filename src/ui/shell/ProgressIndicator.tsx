@@ -21,7 +21,7 @@ export function ProgressIndicator() {
   if (!task) return null;
   const pct = task.fraction == null ? null : Math.round(task.fraction * 100);
   return (
-    <span key={task.id} className="progress-slot" aria-live="polite" aria-busy="true">
+    <span key={task.id} className={"progress-slot" + (task.prompt ? " prompt" : "")} aria-live="polite" aria-busy="true">
       {/* row-reverse: shown right to left as  label 42% · Cancel · ▬▬▬ */}
       <ProgressBar fraction={task.fraction} />
       {task.cancel && (

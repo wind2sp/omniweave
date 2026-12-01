@@ -791,6 +791,72 @@
   background: none;
   border: 0;
 }
+/* what a big file's reading is on (시트 읽는 중 2/5) */
+.m-app .m-state .m-state-step {
+  color: var(--m-ink-3, inherit);
+  font-variant-numeric: tabular-nums;
+}
+/* opening a file: the card in the middle (as the PC's OpenProgressCard) — the file, the step, how far, a wide bar,
+   Cancel; after 0.3 s and by opacity / transform only, so it shows and moves while a reader is busy */
+.m-app .m-state.m-open-card {
+  align-items: stretch;
+  width: calc(100% - 2 * var(--m-s4));
+  max-width: 360px;
+  margin-top: 30vh;
+  text-align: left;
+  background: var(--m-surface);
+  border: 1px solid var(--m-line);
+  opacity: 0;
+  animation: m-open-in var(--dur-2, 140ms) ease 300ms both;
+}
+@keyframes m-open-in {
+  to {
+    opacity: 1;
+  }
+}
+.m-app .m-open-card .m-open-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-app .m-open-card .m-open-pct {
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.m-app .m-open-track {
+  position: relative;
+  display: block;
+  height: 6px;
+  margin-top: var(--m-s1, 4px);
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--m-line-2);
+}
+.m-app .m-open-track > i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  transform: scaleX(0);
+  background: var(--m-accent);
+  transition: transform 220ms ease;
+}
+.m-app .m-open-track.indeterminate > i {
+  right: auto;
+  width: 40%;
+  transform: none;
+  animation: m-open-sweep 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes m-open-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+.m-app .m-open-card .m-btn {
+  align-self: flex-end;
+}
 .m-app .m-spinner {
   width: 28px;
   height: 28px;
@@ -1577,10 +1643,24 @@
   min-height: 0;
   padding: 1px 3px;
   overflow: hidden;
-  white-space: normal;
+  /* spaces as they are, as on the page (Word / 한글 do not collapse them): under white-space: normal the field showed
+     "문서부  |  작성일" with one space, typing at a paragraph's start dropped its leading spaces (the browser tidies
+     what it does not draw) and a typed space went in as a no-break space (QA p-doc-enter-spaces) */
+  white-space: pre-wrap;
   text-align: left;
   -webkit-user-select: text;
   user-select: text;
+}
+/* a list item's number before its text, not part of it (Word): the caret, a selection and typing never reach it */
+.m-app .m-ed-inplace[data-mk]::before {
+  content: attr(data-mk);
+  font-family: var(--m-mk-font);
+  font-size: var(--m-mk-size);
+  font-weight: var(--m-mk-weight);
+  color: var(--m-mk-color);
+  -webkit-user-select: none;
+  user-select: none;
+  pointer-events: none;
 }
 /* while typing: the page arrows, the tip and the tools step aside (the format bar sits above the keyboard) */
 .m-app .m-editor:has(.m-ed-textsheet-bar) :is(.m-ed-pagebar, .m-ed-hint, .m-ed-bar) {

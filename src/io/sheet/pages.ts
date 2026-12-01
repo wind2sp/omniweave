@@ -7,7 +7,7 @@ import { newImage, uid } from "../../core/types";
 import { makeAsset } from "../../core/assets";
 import { encodePng } from "../formats/png";
 import { tablePages } from "../formats/csv";
-import { addr, parseAddr, parseRange, type Rect } from "./formula";
+import { addr, MAX_COL, MAX_ROW, parseAddr, parseRange, type Rect } from "./formula";
 import { formatValue, type SheetLang } from "./numfmt";
 import { sheetPrintPages } from "./printLayout";
 
@@ -19,10 +19,47 @@ export function cellText(sh: SheetData, cell: SheetCell | undefined, lang?: Shee
 
 /** Last used row / column (0-based; −1 when the sheet is empty). */
 export function usedRange(sh: SheetData): { r1: number; c1: number } {
+  // a sheet in the store is frozen (immer): its used range is kept with its cells, so the grid and the ribbon, which
+  // ask on every render, do not walk a big sheet's cells each time (0.15–0.25 s per call at 128 000 cells)
+  const fixed = Object.isFrozen(sh.cells) && Object.isFrozen(sh.merges);
+  const hit = fixed ? usedMemo.get(sh.cells) : undefined;
+  if (hit && hit.merges === sh.merges) return { ...hit.range };
+  const range = scanUsedRange(sh);
+  if (fixed) usedMemo.set(sh.cells, { merges: sh.merges, range });
+  return { ...range };
+}
+const usedMemo = new WeakMap<object, { merges: readonly string[]; range: { r1: number; c1: number } }>();
+
+/**
+ * parseAddr for a cell key: the plain "AB12" keys the model uses are read by their characters (no regular
+ * expression or object per cell: a million-cell sheet is counted in a fraction of the time); anything else goes to
+ * parseAddr, so the answer is parseAddr's.
+ */
+function keyAddr(a: string): { r: number; c: number } | null {
+  let i = 0, c = 0, r = 0;
+  for (; i < a.length && i < 3; i++) {
+    const k = a.charCodeAt(i);
+    if (k < 65 || k > 90) break;
+    c = c * 26 + (k - 64);
+  }
+  if (i === 0 || i === a.length) return parseAddr(a);
+  for (let j = i; j < a.length; j++) {
+    const k = a.charCodeAt(j);
+    if (k < 48 || k > 57 || j - i > 8) return parseAddr(a);
+    r = r * 10 + (k - 48);
+  }
+  r -= 1;
+  c -= 1;
+  return r < 0 || r > MAX_ROW || c > MAX_COL ? null : { r, c };
+}
+
+function scanUsedRange(sh: SheetData): { r1: number; c1: number } {
   let r1 = -1, c1 = -1;
-  for (const [a, c] of Object.entries(sh.cells)) {
+  const cells = sh.cells;
+  for (const a in cells) {
+    const c = cells[a];
     if (c.v === undefined && !c.f) continue;
-    const p = parseAddr(a);
+    const p = keyAddr(a);
     if (!p) continue;
     if (p.r > r1) r1 = p.r;
     if (p.c > c1) c1 = p.c;

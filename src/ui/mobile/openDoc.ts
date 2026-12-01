@@ -46,7 +46,7 @@ export interface PagesView {
 }
 
 /** DOCX · HWPX · PPTX · XLSX · .omw → pages. Throws a readable error; a cancelled password is `t("mobile.pwCancelled")`. */
-export async function openPages(name: string, bytes: Uint8Array): Promise<PagesView> {
+export async function openPages(name: string, bytes: Uint8Array, progress?: import("../progress").ProgressControl): Promise<PagesView> {
   const ext = extOf(name);
   const { newDocument } = await import("../../core/types");
   const texts = new Map<number, string>();
@@ -66,7 +66,8 @@ export async function openPages(name: string, bytes: Uint8Array): Promise<PagesV
     // the desktop's own "open" (ui/actions.ts fileToPages): every registry format, the same password questions for
     // protected Office / HWPX files (answered on the phone's sheet), pictures as a page of their own
     const { fileToPages } = await import("../actions");
-    const r = await fileToPages({ name, path: null, bytes }).catch((e: Error) => {
+    // (a big workbook reads in steps: `progress` hears which sheet it is on, and its signal stops the reading)
+    const r = await fileToPages({ name, path: null, bytes }, { progress }).catch((e: Error) => {
       if (e?.message === t("doc.pw.cancelled")) throw new Error(t("mobile.pwCancelled"));
       throw e;
     });

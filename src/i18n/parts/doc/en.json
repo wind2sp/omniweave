@@ -224,5 +224,6 @@
   "doc.print.cancel": "Cancel",
   "doc.print.savePdf": "Save as PDF",
   "doc.toast.adjustBaked": "This format has no adjustment layers, so the layers they affect were placed as a picture",
-  "doc.toast.elevatedKept": "{n} shapes (mesh gradients, complex masks or transparency and the like) cannot become objects yet and stay in the background picture."
+  "doc.toast.elevatedKept": "{n} shapes (mesh gradients, complex masks or transparency and the like) cannot become objects yet and stay in the background picture.",
+  "doc.alert.openStalled": "Opening {name} stopped: nothing happened for {s} seconds.\nThe file may be damaged or have parts this app cannot read. Try opening it again, or save it again in the program that made it."
 }

@@ -45,14 +45,14 @@ import { SAVE_CANCELLED } from "../io/errors";
 import { LARGE_MEDIA, probeMedia } from "../io/formats/media";
 import { imageSize, isHeic } from "../io/formats/sniff";
 import { journalClear } from "../io/journal";
-import { activeSessionId, claimTab, isPristineActive, newSession, openedHandleOf, openedPathOf, registerSessionPart, removeSession, setOpenedFile, setOpenedHandle, setOpenedPath, setTabBusy, switchTo, tabForPath } from "../core/sessions";
+import { activeSessionId, claimTab, isPristineActive, newSession, openedHandleOf, openedPathOf, registerSessionPart, removeSession, setOpenedFile, setOpenedHandle, setOpenedPath, setTabBusy, switchTo, tabForPath, useSessions } from "../core/sessions";
 import { packOmw, unpackOmw } from "../io/omw";
 import { reflowPages } from "../core/flow";
 import { FILTERS, handleWritable, isTauri, openFiles, saveFile, type FileHandle, type OpenedFile } from "../io/platform";
 import { elevatePdfText, pdfPageWithoutText } from "../io/pdf";
 import { t } from "../i18n";
 import { exportNotes } from "./exportNotes";
-import { isCancelled, withProgress } from "./progress";
+import { isCancelled, isTimedOut, nextPaint, withProgress, type ProgressControl } from "./progress";
 import { useUI } from "./shell/uiStore";
 import { saveSmartToParent, smartLinkOf } from "./smartObject";
 
@@ -200,7 +200,7 @@ export async function openAny() {
  * tab. A file that fails to open (or is cancelled at its password prompt) leaves no empty tab behind.
  * Returns the pages it brought in (an image placed on the new document's page counts as opened, with no pages).
  */
-export async function openInTab(f: OpenedFile, opts: { asSource?: boolean } = {}): Promise<Page[]> {
+export async function openInTab(f: OpenedFile, opts: { asSource?: boolean; progress?: ProgressControl } = {}): Promise<Page[]> {
   if (f.path) {
     const open = tabForPath(f.path);
     if (open) {
@@ -210,13 +210,15 @@ export async function openInTab(f: OpenedFile, opts: { asSource?: boolean } = {}
     }
   }
   const from = activeSessionId();
-  const reuse = isPristineActive();
+  // (not a tab another file is still opening into: a big workbook reads while the screen stays alive, and a second
+  // open meanwhile must get a tab of its own)
+  const reuse = isPristineActive() && !useSessions.getState().tabs.find((x) => x.id === from)?.busy;
   const id = reuse ? from : newSession(f.name.replace(/\.[^.]+$/, ""));
   const before = S().doc;
   setTabBusy(id, true);
   let pages: Page[] = [];
   try {
-    pages = await importFile(f, opts);
+    pages = await importFile(f, { ...opts, tab: id });
   } finally {
     setTabBusy(id, false);
   }
@@ -250,9 +252,40 @@ export async function openInTab(f: OpenedFile, opts: { asSource?: boolean } = {}
   return pages;
 }
 
+/** An open that reported its steps and then went quiet this long (the app idle meanwhile) is stopped with a message. */
+export const OPEN_STALL_MS = 60_000;
+
+/**
+ * Say why an open did not finish, never nothing: Cancel → a short note; a stalled reader → why it stopped; any other
+ * error (also one raised after the file was read) → the open-failed message with its reason.
+ */
+export function reportOpenProblem(name: string, e: unknown) {
+  if (isCancelled(e)) return void S().notify(t("doc.toast.openCancelled"));
+  console.error(e);
+  const msg = isTimedOut(e) ? t("doc.alert.openStalled", { name, s: e.seconds }) : t("doc.alert.openFailed", { name, error: String((e as Error)?.message ?? e) });
+  lastImport = { name, format: name.split(".").pop()?.toLowerCase() ?? "", pages: 0, nodes: 0, warnings: [], message: "", error: msg };
+  if (typeof alert === "function") alert(msg);
+  else S().notify(msg);
+}
+
+/**
+ * openInTab with the open's progress: a card in the middle of the work area after 0.3 s (shell/OpenProgressCard.tsx —
+ * the file's name, the step a reader reports, its share, a wide bar and Cancel, the work area dimmed behind), and an
+ * open that fails, is cancelled or stalls says so (reportOpenProblem) instead of ending silently. Returns the pages it
+ * brought in ([] when it did not open).
+ */
+export async function openWithProgress(f: OpenedFile): Promise<Page[]> {
+  try {
+    return await withProgress(t("progress.open", { name: f.name }), (p) => openInTab(f, { progress: p }), { cancel: true, prompt: true, center: true, title: f.name, stallMs: OPEN_STALL_MS });
+  } catch (e) {
+    reportOpenProblem(f.name, e);
+    return [];
+  }
+}
+
 /** Open a file in a tab and, when it came from disk and opened, put it on the start screen's recent list. */
 export async function openAndRemember(f: OpenedFile) {
-  const pages = await withProgress(t("progress.open", { name: f.name }), () => openInTab(f));
+  const pages = await openWithProgress(f);
   // after first paint of images; the thumbnail is of the first page this file brought in (opening into an open
   // document appends), and none at all for password-protected content (localStorage is plain text)
   if (pages.length && f.path) setTimeout(() => rememberRecent(f.path, f.name, S().doc, { protected: isDocProtected(), page: S().doc.pages.find((p) => p.id === pages[0].id) }), 600);
@@ -327,6 +360,13 @@ export interface ImportOptions {
    * of opening it as a canvas of its own: Insert ▸ Picture and dropping onto the canvas.
    */
   place?: boolean;
+  /** the open's progress bar (openAndRemember): the reader reports its steps there and stops when it is aborted */
+  progress?: ProgressControl;
+  /**
+   * the tab the file is opening into (openInTab): a read that gives the screen back (a big workbook) may end after the
+   * person went to another tab — the pages still go into this one, which comes forward; none when it was closed
+   */
+  tab?: string;
 }
 
 /** Pages made from one file, without touching the open document. */
@@ -386,7 +426,7 @@ export async function canvasImagePage(bytes: Uint8Array, mime: string, name: str
  * protected PDF / Office / .omw files), but without adding them to the document. Images become
  * a page each; video and audio cannot become pages.
  */
-export async function fileToPages(f: OpenedFile, opts: { asSource?: boolean } = {}): Promise<FilePages> {
+export async function fileToPages(f: OpenedFile, opts: { asSource?: boolean; progress?: ProgressControl } = {}): Promise<FilePages> {
   const ext = f.name.split(".").pop()!.toLowerCase();
   if (ext === "omw") {
     let bytes = f.bytes;
@@ -413,7 +453,7 @@ export async function fileToPages(f: OpenedFile, opts: { asSource?: boolean } = 
     officeSecret = rememberSecret(r0.password);
   }
   // decrypted: the Office Surgeon keeps no copy of the original (no plaintext package in .omw / journal)
-  const r = await fmt.open(f, { confirm: ask, asSource: opts.asSource, decrypted: !!officeSecret });
+  const r = await fmt.open(f, { confirm: ask, asSource: opts.asSource, decrypted: !!officeSecret, progress: opts.progress });
   const pages = r.pages ? [...r.pages] : [];
   const assets: Record<string, AssetRef> = { ...(r.assets ?? {}) };
   if (officeSecret) for (const p of pages) p.source = { ...(p.source ?? { format: ext, name: f.name }), protection: { scheme: "office-agile", secretId: officeSecret } };
@@ -477,6 +517,12 @@ export async function importFile(f: OpenedFile, opts: ImportOptions = {}): Promi
         bytes = r.value;
         secretId = rememberSecret(r.password);
       }
+      if (opts.progress) {
+        // (unpacking a big work file holds the screen a moment: the step is said first)
+        opts.progress.label(t("progress.open.parse", { name: f.name }));
+        await nextPaint();
+        if (opts.progress.signal.aborted) return [];
+      }
       const { doc: stored, report, history } = unpackOmw(bytes);
       // columns an older version edited (io/omwLegacy.ts): laid out in their columns again
       const doc = report.relayout ? { ...stored, pages: reflowPages(stored.pages) } : stored;
@@ -513,7 +559,18 @@ export async function importFile(f: OpenedFile, opts: ImportOptions = {}): Promi
       officeSecret = rememberSecret(r0.password);
     }
     // decrypted: the Office Surgeon keeps no copy of the original (no plaintext package in .omw / journal)
-    const r = await fmt.open(f, { confirm: ask, asSource: opts.asSource, decrypted: !!officeSecret });
+    const prog = opts.progress;
+    const r = await fmt.open(f, { confirm: ask, asSource: opts.asSource, decrypted: !!officeSecret, progress: prog });
+    // stopped meanwhile (Cancel, or the open stalled): nothing comes in; the caller says why
+    if (prog?.signal.aborted) return [];
+    if (opts.tab && activeSessionId() !== opts.tab && !switchTo(opts.tab)) return []; // its tab was closed meanwhile
+    if (prog && r.pages?.length) {
+      // the pages go into the document and the screen draws them (one more moment on a big file): say so first
+      prog.set(null);
+      prog.label(t("progress.open.prepare", { name: f.name }));
+      await nextPaint();
+      if (prog.signal.aborted) return [];
+    }
     if (officeSecret && r.pages)
       for (const p of r.pages) p.source = { ...(p.source ?? { format: ext, name: f.name }), protection: { scheme: "office-agile", secretId: officeSecret } };
     // opening a picture (PNG · JPG · SVG …) opens it as a canvas of its own size that remembers its format, so the
@@ -545,6 +602,8 @@ export async function importFile(f: OpenedFile, opts: ImportOptions = {}): Promi
     lastImport = { name: f.name, format: fmt.id, pages: r.pages?.length ?? 0, nodes: r.pages ? r.pages.reduce((a, p) => a + p.nodes.length, 0) : r.place ? 1 : 0, warnings: r.warnings ?? [], message: r.message ?? "" };
     return added;
   } catch (e: any) {
+    // stopped by Cancel / the stall limit: not a failure of the file (openAndRemember says what happened)
+    if (opts.progress?.signal.aborted) return [];
     console.error(e);
     lastImport = { name: f.name, format: ext, pages: 0, nodes: 0, warnings: [], message: "", error: String(e?.message ?? e) };
     if (typeof alert === "function") alert(t("doc.alert.openFailed", { name: f.name, error: String(e?.message ?? e) }));

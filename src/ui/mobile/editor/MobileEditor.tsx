@@ -29,6 +29,8 @@ import {
   commentParagraph,
   findParagraph,
   splitParagraphAt,
+  leaveList,
+  paragraphMarker,
   endXform,
   isFlowNode,
   measure,
@@ -45,6 +47,8 @@ import {
 } from "./ops";
 import { isEdited, openForEdit, produce, saveTargets, type EditSession, type SaveKind, type SaveTarget } from "./session";
 import { SheetEdit } from "./SheetEdit";
+import { fieldText, getOffsets, setOffsets } from "./fieldOffsets";
+import { sliceRuns } from "../../../core/richtext";
 import "./editor.css";
 import { docThumb } from "../../shell/recent";
 
@@ -127,7 +131,7 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
   const [busy, setBusy] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [sheet, setSheet] = useState<SheetKind>(null);
-  const [textEdit, setTextEdit] = useState<{ id: string; para: number; isNew?: boolean; atStart?: boolean } | null>(null);
+  const [textEdit, setTextEdit] = useState<{ id: string; para: number; isNew?: boolean; atStart?: number } | null>(null);
   /** "누르면 고칩니다" under the page until the first edit by tapping (once per phone) */
   const [hintSeen, setHintSeen] = useState(() => {
     try {
@@ -517,9 +521,9 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
           color={color}
           say={say}
           onClose={() => setTextEdit(null)}
-          onNext={(at) => {
+          onNext={(at, caret) => {
             if (at.pageId !== S().pageId) S().set({ pageId: at.pageId, selection: [] });
-            setTextEdit({ id: at.nodeId, para: at.para, atStart: true });
+            setTextEdit({ id: at.nodeId, para: at.para, atStart: caret });
           }}
         />
       )}
@@ -1371,7 +1375,7 @@ function LayersSheet({ page, kind, onClose }: { page: Page; kind: EditKind; onCl
  * app, and nothing is written into the document until "done" (one undo step). Bold · size · colour apply to the
  * selected characters (none selected: the whole paragraph).
  */
-function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say }: { page: Page; id: string; para: number; isNew?: boolean; atStart?: boolean; color: string; onClose: () => void; onNext?: (at: { pageId: string; nodeId: string; para: number }) => void; say?: (m: string) => void }) {
+function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say }: { page: Page; id: string; para: number; isNew?: boolean; atStart?: number; color: string; onClose: () => void; onNext?: (at: { pageId: string; nodeId: string; para: number }, caret: number) => void; say?: (m: string) => void }) {
   const tr = useT();
   const node = page.nodes.find((n) => n.id === id);
   const psd = node?.type === "RASTER" && node.psdText ? node : null;
@@ -1408,14 +1412,14 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
     };
   }, []);
   /** the paragraph Enter made: typing goes on at once at its start (the keyboard stays up, no letter is lost) */
-  const continuing = useRef(!!atStart);
+  const continuing = useRef(atStart !== undefined);
   useLayoutEffect(() => {
     if (!continuing.current) return;
     const el = field.current;
-    if (el) (el.focus(), el.setSelectionRange(0, 0), (continuing.current = false));
+    if (el) (el.focus(), el.setSelectionRange(atStart ?? 0, atStart ?? 0), (continuing.current = false));
   }, []);
   useEffect(() => {
-    if (atStart) return;
+    if (atStart !== undefined) return;
     window.setTimeout(() => {
       const el = field.current;
       if (!el) return;
@@ -1427,13 +1431,57 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
       const r = rich.current;
       if (!r) return;
       r.focus();
-      setOffsets(r, r.innerText.length, r.innerText.length);
+      const n = fieldText(r).length;
+      setOffsets(r, n, n);
     }, 80);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const commitText = () => {
     if (node?.type === "TEXT" && text !== paragraphText(node, p)) editParagraph(id, p, { text });
+  };
+  // A list item's number ("2) ", "• ") is drawn before the on-page field, not in it (Word: the number is not text):
+  // the caret cannot go before or into it, typing at the start goes after it, a selection or a format never takes it.
+  // The paragraph's own text (and every offset given to the page) still starts with it — the field's letters and
+  // offsets are those after the number (QA p-doc-list-start: typed before "2)", the number was saved as letters).
+  const markerNow = () => {
+    const cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
+    return cur?.type === "TEXT" ? paragraphMarker(cur, p) : "";
+  };
+  /** the paragraph's text: its number and the field's letters */
+  const richText = (r: HTMLElement) => markerNow() + fieldText(r);
+  /** the field's selection in the paragraph's offsets (after the number) */
+  const richSel = (r: HTMLElement): [number, number] => {
+    const m = markerNow().length;
+    const [a, b] = getOffsets(r);
+    return [a + m, b + m];
+  };
+  const setRichSel = (r: HTMLElement, a: number, b: number) => {
+    const m = markerNow().length;
+    setOffsets(r, Math.max(0, a - m), Math.max(0, b - m));
+  };
+  /** Backspace at the start of a list item's text (Word): the number goes, the paragraph leaves the list */
+  const atListStart = () => {
+    const r = rich.current;
+    if (!r || composing.current || node?.type !== "TEXT" || !markerNow()) return false;
+    const [a, b] = getOffsets(r);
+    return a === 0 && b === 0;
+  };
+  const dropNumber = () => {
+    const r = rich.current;
+    if (!r) return;
+    window.clearTimeout(live.current);
+    editParagraph(id, p, { text: richText(r) });
+    if (!leaveList(id, p)) return;
+    const cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
+    if (cur?.type === "TEXT") setText(paragraphText(cur, p));
+    pendingSel.current = [0, 0];
+    setVer((v) => v + 1);
+  };
+  /** (Android's keyboard deletes with beforeinput, no Backspace key event) */
+  const onBeforeInputRef = useRef<(e: InputEvent) => void>(() => {});
+  onBeforeInputRef.current = (e: InputEvent) => {
+    if (e.inputType === "deleteContentBackward" && atListStart()) (e.preventDefault(), dropNumber());
   };
   const squash = () => {
     const s0 = start.current;
@@ -1444,7 +1492,7 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
   const onRichInput = () => {
     const r = rich.current;
     if (!r) return;
-    const v = r.innerText.replace(/\n/g, " ");
+    const v = richText(r);
     setText(v);
     window.clearTimeout(live.current);
     // into the page a moment after the last key: it re-flows, the paragraph's box (and what is below) follow
@@ -1479,12 +1527,15 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
     window.clearTimeout(live.current);
     commitText();
     const el = field.current;
-    const [a, b] = rich.current ? getOffsets(rich.current) : [el?.selectionStart ?? 0, el?.selectionEnd ?? 0];
+    const [a, b] = rich.current ? richSel(rich.current) : [el?.selectionStart ?? 0, el?.selectionEnd ?? 0];
     const cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id) as TextNode | undefined;
+    // (nothing selected: the whole paragraph's text — after its number, which keeps its own look)
+    const m = rich.current ? markerNow().length : 0;
+    const [fa, fb] = a >= b && m && cur?.type === "TEXT" ? [m, paragraphText(cur, p).length] : [a, b];
     const run = cur?.paragraphs[p]?.runs.find((r) => r.text) ?? cur?.paragraphs[p]?.runs[0];
     const size = run ? Math.max(4, Math.round(run.fontSize * (patch.fontSize ? (patch.fontSize > 0 ? 1.12 : 1 / 1.12) : 1) * 10) / 10) : undefined;
     const flags = { ...(patch.bold !== undefined ? { bold: patch.bold } : {}), ...(patch.italic !== undefined ? { italic: patch.italic } : {}), ...(patch.underline !== undefined ? { underline: patch.underline } : {}) };
-    editParagraph(id, p, { format: { a, b, patch: { ...flags, ...(patch.fontSize ? { fontSize: size } : {}), ...(patch.color ? { color: patch.color } : {}) } } }, t("mobile.ed.h.textFormat"));
+    editParagraph(id, p, { format: { a: fa, b: fb, patch: { ...flags, ...(patch.fontSize ? { fontSize: size } : {}), ...(patch.color ? { color: patch.color } : {}) } } }, t("mobile.ed.h.textFormat"));
     window.setTimeout(() => el?.setSelectionRange(a, b), 0);
     if (rich.current) (pendingSel.current = [a, b]), setVer((v) => v + 1);
   };
@@ -1493,7 +1544,7 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
     const cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
     if (cur?.type !== "TEXT") return null;
     const el = field.current;
-    const [a] = rich.current ? getOffsets(rich.current) : [el?.selectionStart ?? 0];
+    const [a] = rich.current ? richSel(rich.current) : [el?.selectionStart ?? 0];
     let at = 0;
     for (const r of cur.paragraphs[p]?.runs ?? []) {
       if (r.text && a < at + r.text.length) return r;
@@ -1514,9 +1565,12 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
     window.clearTimeout(live.current);
     commitText();
     const el = field.current;
-    const [a, b] = rich.current ? getOffsets(rich.current) : [el?.selectionStart ?? 0, el?.selectionEnd ?? 0];
+    let [a, b] = rich.current ? richSel(rich.current) : [el?.selectionStart ?? 0, el?.selectionEnd ?? 0];
     const v = await ask({ title: tr("mobile.of.comment"), message: tr(a < b ? "mobile.of.commentOnSel" : "mobile.of.commentOnPara"), multiline: true, okLabel: tr("mobile.of.commentOk") });
     if (v == null || !v.trim()) return;
+    // (on the paragraph: its text after the number)
+    const m = rich.current ? markerNow().length : 0;
+    if (a >= b && m && node.type === "TEXT") [a, b] = [m, text.length];
     if (commentParagraph(id, p, a, b, v)) say?.(tr("mobile.of.commented"));
   };
   /** Enter: the paragraph is split at the caret and typing goes on in the new one (it may flow onto the next page) */
@@ -1524,14 +1578,15 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
     if (node?.type !== "TEXT" || composing.current || !onNext) return;
     window.clearTimeout(live.current);
     const r = rich.current;
-    const v = r ? r.innerText.replace(/\n/g, " ") : text;
+    const v = r ? richText(r) : text;
     if (v !== paragraphText(node, p)) editParagraph(id, p, { text: v });
     const el = field.current;
-    const [, b] = r ? getOffsets(r) : [0, el?.selectionEnd ?? v.length];
-    const nid = splitParagraphAt(id, p, b);
+    const [, b] = r ? richSel(r) : [0, el?.selectionEnd ?? v.length];
+    const made = splitParagraphAt(id, p, b);
     squash();
-    const at = nid ? findParagraph(nid) : null;
-    if (at) onNext(at);
+    const at = made ? findParagraph(made.id) : null;
+    // (typing goes on after the next item's number — it went in front of it, and the number was saved as letters)
+    if (at) onNext(at, made!.caret);
   };
   const paraCount = node?.type === "TEXT" ? node.paragraphs.length : 1;
   // where this paragraph is on the page: counted over every text on it, in page order (1쪽 · 문단 5/21)
@@ -1593,28 +1648,44 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
     if (composing.current) return;
     // drawn again while the person types (the type shrinking to fit, the page re-flowing): the caret stays where it
     // was — it jumped to the start, and what was typed next went in front of the paragraph
-    const keep = document.activeElement === r && !pendingSel.current ? getOffsets(r) : null;
+    const keep = document.activeElement === r && !pendingSel.current ? richSel(r) : null;
     let cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
     if (cur?.type !== "TEXT") return;
     // letters typed in the last moment (they reach the page 120 ms after the last key) go in before the field is drawn
     // again — the field shrinking its type as the paragraph grows a line used to drop them (QA p-doc-hwpx-format)
-    if (shownPara.current === p && text !== paragraphText(cur, p) && r.innerText.replace(/\n/g, " ") === text) {
+    if (shownPara.current === p && text !== paragraphText(cur, p) && richText(r) === text) {
       window.clearTimeout(live.current);
-      pendingSel.current ??= getOffsets(r);
+      pendingSel.current ??= richSel(r);
       editParagraph(id, p, { text });
       cur = useStore.getState().doc.pages.find((x) => x.id === page.id)?.nodes.find((n) => n.id === id);
       if (cur?.type !== "TEXT") return;
     }
     shownPara.current = p;
-    r.innerHTML = runsHtml(cur.paragraphs[p]?.runs ?? [], (T!.scaleY ?? T!.scale) * (viewState.current?.k ?? 1) * fit);
+    const k = (T!.scaleY ?? T!.scale) * (viewState.current?.k ?? 1) * fit;
+    const runs = cur.paragraphs[p]?.runs ?? [];
+    const mk = paragraphMarker(cur, p);
+    // the number before the field (::before, theme.css), in its own run's look; the field holds the text after it
+    if (mk) {
+      const mr = runs.find((x) => x.text) ?? runs[0];
+      r.dataset.mk = mk;
+      r.style.setProperty("--m-mk-font", `"${mr?.fontFamily ?? ""}", var(--m-font)`);
+      r.style.setProperty("--m-mk-size", `${Math.max(6, (mr?.fontSize ?? 12) * k).toFixed(2)}px`);
+      r.style.setProperty("--m-mk-color", mr?.color || "#000");
+      r.style.setProperty("--m-mk-weight", mr?.bold ? "700" : "400");
+    } else delete r.dataset.mk;
+    r.innerHTML = runsHtml(mk ? sliceRuns(runs as TextRun[], mk.length, paragraphText(cur, p).length) : runs, k);
+    if (!r.dataset.bk) {
+      r.dataset.bk = "1";
+      r.addEventListener("beforeinput", (e) => onBeforeInputRef.current(e as InputEvent));
+    }
     if (pendingSel.current) {
-      setOffsets(r, ...pendingSel.current);
+      setRichSel(r, ...pendingSel.current);
       pendingSel.current = null;
     } else if (continuing.current) {
       continuing.current = false;
       r.focus();
-      setOffsets(r, 0, 0);
-    } else if (keep) setOffsets(r, ...keep);
+      setRichSel(r, atStart ?? 0, atStart ?? 0);
+    } else if (keep) setRichSel(r, ...keep);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ver, p, fit, inPlace]);
   // the phone's fonts wrap a little wider than the page's: shrink the overlay's type until it fits the paragraph's
@@ -1664,7 +1735,9 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
           }}
           onInput={() => !composing.current && onRichInput()}
           onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Backspace" && atListStart()) return void (e.preventDefault(), dropNumber());
+            if (e.key !== "Enter") return;
             e.preventDefault();
             newPara();
           }}
@@ -1965,45 +2038,4 @@ function runsHtml(runs: readonly TextRun[], k: number): string {
       return `<span style="${css.join(";")}">${esc(r.text)}</span>`;
     })
     .join("");
-}
-
-/** the selection inside `el` as plain-text offsets [start, end] */
-function getOffsets(el: HTMLElement): [number, number] {
-  const sel = window.getSelection();
-  if (!sel || !sel.rangeCount) return [0, 0];
-  const at = (node: Node, off: number) => {
-    const r = document.createRange();
-    r.selectNodeContents(el);
-    try {
-      r.setEnd(node, off);
-    } catch {
-      return 0;
-    }
-    return r.toString().length;
-  };
-  const rg = sel.getRangeAt(0);
-  const a = at(rg.startContainer, rg.startOffset), b = at(rg.endContainer, rg.endOffset);
-  return a <= b ? [a, b] : [b, a];
-}
-
-/** put the selection inside `el` at plain-text offsets */
-function setOffsets(el: HTMLElement, a: number, b: number) {
-  const find = (n: number): [Node, number] => {
-    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let left = n;
-    let last: Text | null = null;
-    for (let x = w.nextNode() as Text | null; x; x = w.nextNode() as Text | null) {
-      if (left <= x.data.length) return [x, left];
-      left -= x.data.length;
-      last = x;
-    }
-    return last ? [last, last.data.length] : [el, 0];
-  };
-  const sel = window.getSelection();
-  if (!sel) return;
-  const r = document.createRange();
-  r.setStart(...find(a));
-  r.setEnd(...find(b));
-  sel.removeAllRanges();
-  sel.addRange(r);
 }

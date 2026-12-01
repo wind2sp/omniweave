@@ -9,5 +9,14 @@
   "progress.matte.person": "Refining the person's outline…",
   "progress.matte.refine": "Refining the edges…",
   "progress.matte.hq": "Finding the outline with the high-quality model…",
-  "progress.matte.hqCpu": "Finding the outline with the high-quality model… on the CPU, this can take over 20 s"
+  "progress.matte.hqCpu": "Finding the outline with the high-quality model… on the CPU, this can take over 20 s",
+  "progress.open.sheets": "{name} · Reading sheet {n} of {total}",
+  "progress.open.prepare": "{name} · Preparing the view…",
+  "progress.open.pages": "{name} · Reading page {n} of {total}",
+  "progress.open.parse": "{name} · Reading the contents…",
+  "progress.open.layout": "{name} · Laying out pages…",
+  "progress.open.slides": "{name} · Reading slides…",
+  "progress.open.layers": "{name} · Reading layers…",
+  "progress.open.drawing": "{name} · Reading the drawing…",
+  "progress.open.generic": "Opening…"
 }

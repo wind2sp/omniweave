@@ -224,5 +224,6 @@
   "doc.print.cancel": "取消",
   "doc.print.savePdf": "另存为 PDF",
   "doc.toast.adjustBaked": "此格式不支持调整图层，受影响的图层已作为图片置入",
-  "doc.toast.elevatedKept": "{n} 个形状（网格渐变、复杂蒙版或透明度等）暂时无法转换为对象，仍保留在背景图片中。"
+  "doc.toast.elevatedKept": "{n} 个形状（网格渐变、复杂蒙版或透明度等）暂时无法转换为对象，仍保留在背景图片中。",
+  "doc.alert.openStalled": "打开 {name} 时 {s} 秒没有进展，已停止。\n文件可能已损坏，或包含本程序无法读取的部分。请重新打开，或在原程序中重新保存后再试。"
 }

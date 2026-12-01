@@ -168,6 +168,9 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
   const [source, setSource] = useState<PageSource | null>(null);
   const [pagesView, setPagesView] = useState<PagesView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** what the reader is on ("시트 읽는 중 2/5"), under the spinner of a big file */
+  const [loadingLine, setLoadingLine] = useState<string | null>(null);
+  const [loadingFrac, setLoadingFrac] = useState<number | null>(null);
   const [current, setCurrent] = useState(1);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -270,6 +273,7 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
   useEffect(() => {
     let alive = true;
     let pdf: PdfDoc | null = null;
+    const stop = new AbortController();
     void (async () => {
       try {
         if (kind === "pdf") {
@@ -288,7 +292,8 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
           }
           setSizeTick((n) => n + 1);
         } else if (kind === "pages") {
-          const view = await openPages(doc.name, doc.bytes);
+          // a big workbook says which sheet it is on under the spinner, and stops reading when the viewer closes
+          const view = await openPages(doc.name, doc.bytes, { set: (f) => alive && setLoadingFrac(f), label: (s) => alive && setLoadingLine(s), signal: stop.signal });
           if (!alive) return;
           setPagesView(view);
           setSource(pagesSource(view));
@@ -299,6 +304,7 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
     })();
     return () => {
       alive = false;
+      stop.abort();
       void pdf?.destroy();
       if (kind === "pages") void releaseEngineMemory();
     };
@@ -557,9 +563,19 @@ export function MobileViewer({ doc, onBack, onShare, onSave, onEdit, onDesk, onR
             </div>
           )}
           {!error && (kind === "pdf" || kind === "pages") && !source && (
-            <div className="m-state m-state-loading">
-              <div className="m-spinner" role="progressbar" aria-label={tr("mobile.working")} />
-              <p>{tr("mobile.v2.loading")}</p>
+            // opening: a card in the middle, as on the PC (the file, the step, how far, a wide bar, Cancel = back)
+            <div className="m-state m-state-loading m-open-card" role="status" aria-busy="true" data-open-progress="">
+              <b className="m-open-name">{doc.name}</b>
+              <p className="m-state-step">
+                {loadingLine ? loadingLine.replace(doc.name + " · ", "") : tr("mobile.v2.loading")}
+                {loadingFrac != null && <b className="m-open-pct"> {Math.round(loadingFrac * 100)}%</b>}
+              </p>
+              <span className={"m-open-track" + (loadingFrac == null ? " indeterminate" : "")} role="progressbar" aria-label={tr("mobile.working")} aria-valuenow={loadingFrac == null ? undefined : Math.round(loadingFrac * 100)}>
+                <i style={loadingFrac == null ? undefined : { transform: `scaleX(${loadingFrac})` }} />
+              </span>
+              <button className="m-btn" onClick={onBack}>
+                {tr("progress.cancel")}
+              </button>
             </div>
           )}
           {source &&
