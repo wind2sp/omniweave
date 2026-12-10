@@ -17,7 +17,8 @@ import { FUNCTIONS } from "../../io/sheet/functions";
 import { FILL_LISTS, USER_LISTS } from "../../io/sheet/fill";
 import { ICON_SETS } from "../../render/sheetIcons";
 import { Modal } from "../shell/Dialogs";
-import { cx } from "../shell/controls";
+import { ColorField, cx } from "../shell/controls";
+import { plainLive } from "../shell/ops";
 import { FONTS } from "../shell/Ribbon";
 import { bookPages, formatRange, lang, norm, pasteSpecial, selOf, setCells, setSel, styleAt, toggleMerge, type PasteOp, type PasteWhat } from "./sheetActions";
 import {
@@ -485,7 +486,7 @@ function FormatCells({ page, tab0, onClose }: { page: Page; tab0: string; onClos
               </select>
             </Row>
             <Row label={t("sheet.b.fontColor")}>
-              <input type="color" value={st.color ?? "#000000"} onChange={(e) => set({ color: e.target.value.toLowerCase() === "#000000" ? undefined : e.target.value })} />
+              <ColorField tip={t("sheet.b.fontColor")} value={st.color ?? "#000000"} live={plainLive((v: string) => set({ color: v.toLowerCase() === "#000000" ? undefined : v }))} onAuto={() => set({ color: undefined })} />
             </Row>
             <Check label={t("ribbon.text.strike")} checked={!!st.strike} onChange={(v) => set({ strike: v || undefined })} />
             <div className="sx-sample sx-font-sample" style={{ fontFamily: st.font ?? sh.baseFont, fontWeight: st.bold ? 700 : 400, fontStyle: st.italic ? "italic" : "normal", textDecoration: [st.underline ? "underline" : "", st.strike ? "line-through" : ""].join(" "), color: st.color ?? "#000", fontSize: Math.min(28, ((st.size ?? sh.baseSize) * 96) / 72) }}>
@@ -506,7 +507,7 @@ function FormatCells({ page, tab0, onClose }: { page: Page; tab0: string; onClos
                 </select>
               </Row>
               <Row label={t("sheetx.fmt.lineColor")}>
-                <input type="color" value={line.color} onChange={(e) => setLine({ ...line, color: e.target.value })} />
+                <ColorField tip={t("sheetx.fmt.lineColor")} value={line.color} live={plainLive((v: string) => setLine({ ...line, color: v }))} onAuto={() => setLine({ ...line, color: "#000000" })} />
               </Row>
               <div className="sx-btns">
                 <button type="button" className="btn btn-ghost" onClick={() => (set({ bl: undefined, br: undefined, bt: undefined, bb: undefined }), setInner({ h: null, v: null }))}>
@@ -539,7 +540,7 @@ function FormatCells({ page, tab0, onClose }: { page: Page; tab0: string; onClos
               ))}
             </div>
             <Row label={t("sheetx.fmt.moreColors")}>
-              <input type="color" value={st.fill ?? "#ffffff"} onChange={(e) => set({ fill: e.target.value })} />
+              <ColorField tip={t("sheetx.fmt.moreColors")} value={st.fill ?? null} fallback="#ffffff" live={plainLive((v: string) => set({ fill: v }))} onNone={() => set({ fill: undefined })} />
             </Row>
             <div className="sx-sample sx-fill-sample" style={{ background: st.fill ?? "transparent" }} />
           </div>
@@ -692,7 +693,7 @@ function CondRule({ page, type, edit, onClose }: { page: Page; type: string; edi
                 <div className="sx-btns">
                   {(kind === "bar" ? ["bar"] : kind === "scale3" ? ["min", "mid", "max"] : ["min", "max"]).map((w, i) => (
                     <Row key={w} label={t(`sheetx.cond.pt.${w}`)}>
-                      <input type="color" aria-label={t(`sheetx.cond.pt.${w}`)} value={sc[i] ?? "#FFFFFF"} onChange={(e) => setSc(sc.map((c, j) => (j === i ? e.target.value : c)).concat(i >= sc.length ? [e.target.value] : []))} />
+                      <ColorField tip={t(`sheetx.cond.pt.${w}`)} value={sc[i] ?? "#FFFFFF"} live={plainLive((v: string) => setSc(sc.map((c, j) => (j === i ? v : c)).concat(i >= sc.length ? [v] : [])))} />
                     </Row>
                   ))}
                 </div>
@@ -736,10 +737,10 @@ function CondRule({ page, type, edit, onClose }: { page: Page; type: string; edi
         {look === "custom" && (
           <div className="sx-btns">
             <Row label={t("sheet.b.fill")}>
-              <input type="color" value={custom.fill ?? "#ffffff"} onChange={(e) => setCustom({ ...custom, fill: e.target.value })} />
+              <ColorField tip={t("sheet.b.fill")} value={custom.fill ?? null} fallback="#ffffff" live={plainLive((v: string) => setCustom({ ...custom, fill: v }))} onNone={() => setCustom({ ...custom, fill: undefined })} />
             </Row>
             <Row label={t("sheet.b.fontColor")}>
-              <input type="color" value={custom.color ?? "#000000"} onChange={(e) => setCustom({ ...custom, color: e.target.value })} />
+              <ColorField tip={t("sheet.b.fontColor")} value={custom.color ?? "#000000"} live={plainLive((v: string) => setCustom({ ...custom, color: v }))} onAuto={() => setCustom({ ...custom, color: undefined })} />
             </Row>
             <Check label={t("ribbon.text.bold")} checked={!!custom.bold} onChange={(v) => setCustom({ ...custom, bold: v })} />
           </div>

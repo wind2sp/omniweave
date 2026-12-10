@@ -8,6 +8,8 @@ import { useEffect, useRef } from "react";
 interface Entry {
   close: () => void;
   done: boolean;
+  /** its history entry not pushed yet (see useBackClose) */
+  waiting?: boolean;
 }
 
 const stack: Entry[] = [];
@@ -17,6 +19,7 @@ if (typeof window !== "undefined")
   window.addEventListener("popstate", () => {
     if (skip > 0) {
       skip--;
+      if (skip === 0) pushWaiting();
       return;
     }
     const top = stack.pop();
@@ -58,15 +61,36 @@ export function useBackClose(open: boolean, close: () => void) {
     // effects) leaves its history entry to this one instead of going back: history.back() runs later than a
     // pushState, so back-then-push took the new layer's entry and, layer after layer, left the page (about:blank)
     if (pendingBacks > 0) pendingBacks--;
-    else history.pushState({ omwLayer: stack.length }, "");
+    else if (skip > 0) {
+      // a step back of ours is still on its way (history.go is carried out later): an entry pushed now is taken by
+      // it — Chromium pushes, then goes back from the new entry, so the page sat one entry below its layers and the
+      // next step back left the site (QA p-ed-full-edit: 편집 → 상세 편집 → about:blank). Pushed once it has landed.
+      waiting++;
+      entry.waiting = true;
+      setTimeout(() => waiting > 0 && pushWaiting(), 600);
+    } else history.pushState({ omwLayer: stack.length }, "");
     return () => {
       if (entry.done) return;
       const i = stack.indexOf(entry);
       if (i >= 0) stack.splice(i, 1);
+      // never pushed: nothing to take back out
+      if (entry.waiting && waiting > 0) {
+        waiting--;
+        return;
+      }
       pendingBacks++;
       setTimeout(flushBacks, 0);
     };
   }, [open]);
+}
+
+/** layers whose history entry waits for a step back of ours to land (see useBackClose) */
+let waiting = 0;
+function pushWaiting() {
+  // (the step back landed — or never came, a step past the first entry does nothing: then not waited for any longer)
+  skip = 0;
+  for (const e of stack) e.waiting = false;
+  for (; waiting > 0; waiting--) history.pushState({ omwLayer: stack.length - waiting + 1 }, "");
 }
 
 /** history entries of closed layers not yet taken out (see useBackClose) */

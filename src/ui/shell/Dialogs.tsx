@@ -15,7 +15,8 @@ export function Modal({ children, onClose, labelledBy, className }: { children: 
     const prev = document.activeElement as HTMLElement | null;
     (ref.current?.querySelector<HTMLElement>("[data-autofocus]") ?? ref.current?.querySelector<HTMLElement>("button"))?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && closeRef.current) {
+      // Esc with a drop-down open (a colour palette, a menu) closes that first, not the dialog
+      if (e.key === "Escape" && closeRef.current && !document.querySelector(".color-pop, .menu-pop")) {
         e.stopPropagation();
         closeRef.current();
       }

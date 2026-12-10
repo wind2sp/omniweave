@@ -51,6 +51,8 @@ import { rotatePages } from "../pageActions";
 import { Modal } from "../shell/Dialogs";
 import { BigBtn, Group, SmallBtn } from "../shell/DocRibbon";
 import { capture } from "./SignDialog";
+import { ColorField } from "../shell/controls";
+import { plainLive } from "../shell/ops";
 import { IMAGE_FILTER, PDF_FILTER, currentFileIndex, currentPdfBytes, decodeJpeg, hasPdfDoc, loadFallbackFont, mimeOf, pickOne, runPdfTool, saveNewPdf } from "./pdfDocOps";
 import { measureLabel, openPdfDialog, setPdfTool, usePdfTools, type LenUnit, type MeasureMode, type MeasureScale } from "./pdfToolsStore";
 import "./pdfTools.css";
@@ -483,9 +485,9 @@ function RedactDialog({ close }: { close: () => void }) {
             {t("pdftools.redact.clear")}
           </button>
         </div>
-        <label htmlFor="pt-rfill">{t("pdftools.redact.fill")}</label>
+        <span className="pt-l">{t("pdftools.redact.fill")}</span>
         <div className="pt-row">
-          <input id="pt-rfill" className="pt-swatch" type="color" value={fill} onChange={(e) => setFill(e.target.value)} />
+          <ColorField tip={t("pdftools.redact.fill")} value={fill} live={plainLive(setFill)} />
           <input type="text" value={overlay} placeholder={t("pdftools.redact.overlayHint")} aria-label={t("pdftools.redact.overlay")} onChange={(e) => setOverlay(e.target.value)} style={{ flex: 1 }} />
         </div>
         <span className="pt-l" />
@@ -548,7 +550,7 @@ function WatermarkDialog({ close }: { close: () => void }) {
             <div className="pt-row">
               <input id="pt-wms" type="number" min={0} max={400} value={size} onChange={(e) => setSize(Number(e.target.value))} />
               <span className="pt-note">{t("pdftools.wm.auto")}</span>
-              <input className="pt-swatch" type="color" value={color} aria-label={t("pdftools.color")} onChange={(e) => setColor(e.target.value)} />
+              <ColorField tip={t("pdftools.color")} value={color} live={plainLive(setColor)} />
             </div>
           </>
         ) : (
@@ -632,7 +634,7 @@ function HeaderFooterDialog({ close }: { close: () => void }) {
         <label htmlFor="pt-hfs">{t("pdftools.fontSize")}</label>
         <div className="pt-row">
           <input id="pt-hfs" type="number" min={4} max={72} value={size} onChange={(e) => setSize(Number(e.target.value))} />
-          <input className="pt-swatch" type="color" value={color} aria-label={t("pdftools.color")} onChange={(e) => setColor(e.target.value)} />
+          <ColorField tip={t("pdftools.color")} value={color} live={plainLive(setColor)} />
         </div>
         <label>{t("pdftools.hf.margins")}</label>
         <div className="pt-row">
@@ -683,7 +685,7 @@ function BackgroundDialog({ close }: { close: () => void }) {
         <label>{t("pdftools.wm.source")}</label>
         <div className="pt-row">
           <label className="rcheck"><input type="radio" checked={kind === "color"} onChange={() => setKind("color")} /> {t("pdftools.color")}</label>
-          <input className="pt-swatch" type="color" value={color} aria-label={t("pdftools.color")} onChange={(e) => setColor(e.target.value)} />
+          <ColorField tip={t("pdftools.color")} value={color} live={plainLive(setColor)} />
           <label className="rcheck"><input type="radio" checked={kind === "image"} onChange={() => setKind("image")} /> {t("pdftools.wm.image")}</label>
           {kind === "image" && <button type="button" className="btn btn-ghost" onClick={() => void pickOne(IMAGE_FILTER).then((f) => f && setImg(f))}>{img?.name ?? t("pdftools.chooseFile")}</button>}
         </div>

@@ -311,7 +311,7 @@ function HomeTab({ pageId }: { pageId: string }) {
               ]}
             />
             <ColorField tip={t("sheet.b.fill")} value={st.fill ?? null} live={{ set: (v: string) => fmt((s) => ({ ...s, fill: v })) }} onNone={() => fmt((s) => ({ ...s, fill: undefined }))} />
-            <ColorField tip={t("sheet.b.fontColor")} value={st.color ?? "#000000"} live={{ set: (v: string) => fmt((s) => ({ ...s, color: v.toLowerCase() === "#000000" ? undefined : v })) }} />
+            <ColorField tip={t("sheet.b.fontColor")} value={st.color ?? "#000000"} live={{ set: (v: string) => fmt((s) => ({ ...s, color: v.toLowerCase() === "#000000" ? undefined : v })) }} onAuto={() => fmt((s) => ({ ...s, color: undefined }))} />
           </div>
         </div>
       </Group>

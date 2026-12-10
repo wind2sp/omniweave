@@ -9,6 +9,8 @@ import { Modal } from "./Dialogs";
 import { keyContext } from "../keymap";
 import { FONTS, textTargetNow } from "./Ribbon";
 import { useUI } from "./uiStore";
+import { ColorField } from "./controls";
+import { plainLive } from "./ops";
 
 const close = () => useUI.getState().set({ shellDialog: null });
 const PT = 96 / 72;
@@ -122,7 +124,7 @@ export function CharDialog() {
       </div>
       <label className="tools-opt">
         <span>{t("ribbon.text.color")}</span>
-        <input type="color" value={/^#[0-9a-f]{6}$/i.test(cur.color) ? cur.color : "#000000"} onChange={(e) => set({ color: e.target.value })} />
+        <ColorField tip={t("ribbon.text.color")} value={/^#[0-9a-f]{6}$/i.test(cur.color) ? cur.color : "#000000"} live={plainLive((v: string) => set({ color: v }))} />
       </label>
       <label className="tools-opt">
         <span>{t("docux.char.spacing")}</span>

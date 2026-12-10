@@ -671,9 +671,114 @@ body.resizing * {
   width: calc(100% + 8px);
   height: calc(100% + 8px);
   opacity: 0;
-  cursor: pointer;
+  pointer-events: none;
   border: 0;
   padding: 0;
+}
+/* the swatch opens the palette; the native input under it only serves 다른 색… (and anchors the system picker) */
+.swatch-btn {
+  position: absolute;
+  inset: -4px;
+  z-index: 1;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: inherit;
+}
+.swatch-btn:focus-visible {
+  outline: none;
+}
+
+/* ───────── colour palette (Office layout: 테마 색 · 표준 색 · 다른 색…) ───────── */
+.color-pop {
+  --cp: calc(17px * var(--ui-scale));
+  position: fixed;
+  z-index: 1700; /* over .modal-backdrop (1500): the palette also opens from dialogs (글자 모양, 셀 서식) */
+  padding: 6px;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-pop);
+  animation: pop-in var(--dur-2) var(--ease-out);
+  width: max-content;
+}
+.cp-head {
+  padding: 7px 2px 4px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+.cp-grid {
+  display: grid;
+  grid-template-columns: repeat(10, var(--cp));
+  gap: 2px 4px;
+}
+.cp-theme-top {
+  margin-bottom: 5px;
+}
+.cp-theme-vars {
+  row-gap: 0;
+}
+.cp-cell {
+  width: var(--cp);
+  height: var(--cp);
+  padding: 0;
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+}
+.cp-cell:hover,
+.cp-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+  position: relative;
+  z-index: 1;
+}
+.cp-cell.on {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+  position: relative;
+  z-index: 1;
+}
+.cp-wide {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: var(--ctl);
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text);
+  font-size: var(--fs-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.cp-wide:hover,
+.cp-wide:focus-visible,
+.cp-wide.on {
+  background: var(--bg-3);
+  outline: none;
+}
+.cp-chip {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+.cp-chip.none {
+  background: linear-gradient(to top right, transparent calc(50% - 1px), var(--danger) calc(50% - 0.5px), var(--danger) calc(50% + 0.5px), transparent calc(50% + 1px)), var(--bg-1);
+}
+.cp-chip.more {
+  background: conic-gradient(#e33, #ec3, #3c5, #3ae, #73d, #e33);
+  border-radius: 50%;
+}
+.cp-sep {
+  height: 1px;
+  margin: 6px 0 4px;
+  background: var(--line-2);
 }
 .hex-input {
   width: calc(82px * var(--ui-scale));

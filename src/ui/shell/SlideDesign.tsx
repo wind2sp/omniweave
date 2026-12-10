@@ -42,7 +42,8 @@ import {
   type SmartLayout,
 } from "../slideDesign";
 import { ChartDialog } from "./ChartDialog";
-import { cx, Menu } from "./controls";
+import { ColorField, cx, Menu } from "./controls";
+import { plainLive } from "./ops";
 import { Modal } from "./Dialogs";
 import { BigBtn, Group, run } from "./DocRibbon";
 import { Icon, type IconName } from "./Icons";
@@ -238,7 +239,7 @@ function BackgroundPanel({ close }: { close: () => void }) {
       <div className="sd-h">{t("slideppt.bg.title")}</div>
       <label className="sd-field">
         <span>{t("slideppt.bg.solid")}</span>
-        <input type="color" aria-label={t("slideppt.bg.solid")} value={/^#[0-9a-f]{6}$/i.test(page.background) ? page.background : "#ffffff"} onChange={(e) => setBackground(e.target.value, all)} />
+        <ColorField tip={t("slideppt.bg.solid")} value={/^#[0-9a-f]{6}$/i.test(page.background) ? page.background : "#ffffff"} live={plainLive((v: string) => setBackground(v, all))} />
       </label>
       <div className="sd-swatches">
         {(() => {
@@ -250,8 +251,8 @@ function BackgroundPanel({ close }: { close: () => void }) {
       </div>
       <div className="sd-h">{t("slideppt.bg.gradient")}</div>
       <div className="sd-field">
-        <input type="color" aria-label={t("slideppt.bg.gradientFrom")} value={gFrom} onChange={(e) => (setGFrom(e.target.value), setBackgroundGradient(e.target.value, gTo, gAng, all))} />
-        <input type="color" aria-label={t("slideppt.bg.gradientTo")} value={gTo} onChange={(e) => (setGTo(e.target.value), setBackgroundGradient(gFrom, e.target.value, gAng, all))} />
+        <ColorField tip={t("slideppt.bg.gradientFrom")} value={gFrom} live={plainLive((v: string) => (setGFrom(v), setBackgroundGradient(v, gTo, gAng, all)))} />
+        <ColorField tip={t("slideppt.bg.gradientTo")} value={gTo} live={plainLive((v: string) => (setGTo(v), setBackgroundGradient(gFrom, v, gAng, all)))} />
         <select aria-label={t("slideppt.bg.angle")} value={gAng} onChange={(e) => (setGAng(Number(e.target.value)), setBackgroundGradient(gFrom, gTo, Number(e.target.value), all))}>
           {[0, 45, 90, 135, 180, 270].map((a) => (
             <option key={a} value={a}>

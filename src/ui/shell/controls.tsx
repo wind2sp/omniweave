@@ -7,6 +7,7 @@ import { Icon, type IconName } from "./Icons";
 import type { Live } from "./ops";
 import { t as tr, useT } from "../../i18n";
 import { hexToCommit, normHex, pickerHex } from "./colorValue";
+import { OFFICE_THEME, STANDARD_COLORS, recentColors, rememberColor, variationsOf, vary } from "./colorPalette";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -142,8 +143,9 @@ export function NumField({ label, icon, tip, value, live, min = -Infinity, max =
         aria-label={tip ?? (typeof label === "string" ? label : undefined)}
         onFocus={(e) => {
           setDraft(text);
-          requestAnimationFrame(() => e.target.select());
+          selectAll(e.currentTarget);
         }}
+        onMouseUp={keepSelection}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => {
@@ -166,6 +168,19 @@ export function NumField({ label, icon, tip, value, live, min = -Infinity, max =
   );
 }
 
+// a field's text is selected as it gets focus, by a click too: at once, and the click's own mouseup is kept from
+// dropping the selection. (It was selected a frame later: a quick "click, type #D91A1A, Tab" had its first keys
+// selected again and replaced, and the colour / number never changed.)
+function selectAll(el: HTMLInputElement) {
+  el.select();
+  el.dataset.selUp = "1";
+}
+function keepSelection(e: React.MouseEvent<HTMLInputElement>) {
+  if (!e.currentTarget.dataset.selUp) return;
+  delete e.currentTarget.dataset.selUp;
+  if (e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === e.currentTarget.value.length) e.preventDefault();
+}
+
 // ───────── colour well ─────────
 
 export interface ColorFieldProps {
@@ -176,55 +191,116 @@ export interface ColorFieldProps {
   tip?: string;
   /** Show a "none" toggle (for fill/stroke). */
   onNone?: () => void;
+  /** 자동 at the top of the palette (글꼴 색: the colour the format decides, black on white) */
+  onAuto?: () => void;
   showHex?: boolean;
   label?: ReactNode;
 }
 
-export function ColorField({ value, live, tip, onNone, showHex, label, fallback }: ColorFieldProps) {
+export function ColorField({ value, live, tip, onNone, onAuto, showHex, label, fallback }: ColorFieldProps) {
   const ref = useRef<HTMLInputElement>(null);
+  const swatchRef = useRef<HTMLButtonElement>(null);
   // the last real colour, so a field set to none reopens its picker there (picking black must still be a change)
   const lastColor = useRef<string | null>(null);
   if (normHex(value)) lastColor.current = value;
   const active = useRef(false);
   const liveRef = useRef(live);
   liveRef.current = live;
+  // what the open palette / system picker applies to: the field as it was when it was opened. The selection may move
+  // before the system picker reports its colour (it reports on close: a click on another cell, Enter) and the colour
+  // must still go to the cells it was picked for.
+  const target = useRef<Live<string> | null>(null);
   const [hexDraft, setHexDraft] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const t = useT();
+
+  const hex = pickerHex(value, fallback ?? lastColor.current);
+  // the native input is uncontrolled: a controlled one is set back to `value` by React after every input event, so a
+  // field that applies only on change (시트 채우기 색) got its old colour back from the picker and nothing changed
+  useLayoutEffect(() => {
+    if (!active.current && !target.current && ref.current && ref.current.value !== hex) ref.current.value = hex;
+  }, [hex]);
 
   useEffect(() => {
     const el = ref.current!;
+    const onInput = () => {
+      const lv = target.current ?? liveRef.current;
+      if (!active.current && lv.begin) {
+        active.current = true;
+        lv.begin();
+      }
+      if (active.current) (lv.live ?? lv.set)(el.value);
+    };
     const onChange = () => {
+      const lv = target.current ?? liveRef.current;
+      target.current = null;
       if (active.current) {
         active.current = false;
-        liveRef.current.end?.();
-      } else liveRef.current.set(el.value);
+        (lv.live ?? lv.set)(el.value);
+        lv.end?.();
+      } else lv.set(el.value);
+      rememberColor(el.value);
     };
+    el.addEventListener("input", onInput);
     el.addEventListener("change", onChange);
-    return () => el.removeEventListener("change", onChange);
+    return () => {
+      el.removeEventListener("input", onInput);
+      el.removeEventListener("change", onChange);
+    };
   }, []);
 
-  const hex = pickerHex(value, fallback ?? lastColor.current);
+  const pick = (c: string) => {
+    setOpen(false);
+    (target.current ?? liveRef.current).set(c);
+    target.current = null;
+    swatchRef.current?.focus();
+  };
+  const more = () => {
+    setOpen(false);
+    const el = ref.current;
+    if (!el) return;
+    el.value = hex;
+    try {
+      el.showPicker();
+    } catch {
+      el.click();
+    }
+  };
+
   return (
-    <span className="color-field" data-tip={tip}>
+    <span className="color-field" data-tip={open ? undefined : tip}>
       {label != null && <span className="color-label">{label}</span>}
       <span className={cx("swatch", value == null && "none")} style={{ "--sw": value ?? "transparent" } as CSSProperties}>
-        <input
-          ref={ref}
-          type="color"
-          value={hex}
+        <button
+          ref={swatchRef}
+          type="button"
+          className="swatch-btn"
           aria-label={tip ?? t("shell.color.color")}
-          onChange={(e) => {
-            const v = e.target.value;
-            if (!active.current) {
-              if (liveRef.current.begin) {
-                active.current = true;
-                liveRef.current.begin();
-              }
-            }
-            if (active.current) (liveRef.current.live ?? liveRef.current.set)(v);
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => {
+            if (open) return setOpen(false);
+            target.current = liveRef.current;
+            setOpen(true);
           }}
         />
+        <input ref={ref} type="color" defaultValue={hex} tabIndex={-1} aria-label={tip ?? t("shell.color.color")} />
       </span>
+      {open && (
+        <ColorPalette
+          anchor={swatchRef}
+          value={value}
+          onPick={pick}
+          onNone={onNone ? () => (setOpen(false), (target.current = null), onNone()) : undefined}
+          onAuto={onAuto ? () => (setOpen(false), (target.current = null), onAuto()) : undefined}
+          onMore={more}
+          onClose={(refocus) => {
+            setOpen(false);
+            target.current = null;
+            if (refocus) swatchRef.current?.focus();
+          }}
+        />
+      )}
       {showHex && (
         <input
           className="hex-input"
@@ -232,8 +308,9 @@ export function ColorField({ value, live, tip, onNone, showHex, label, fallback 
           aria-label={t("shell.color.hex")}
           onFocus={(e) => {
             setHexDraft(value == null ? "" : hex.toUpperCase());
-            requestAnimationFrame(() => e.target.select());
+            selectAll(e.currentTarget);
           }}
+          onMouseUp={keepSelection}
           onChange={(e) => setHexDraft(e.target.value)}
           onBlur={(e) => {
             setHexDraft(null);
@@ -255,6 +332,108 @@ export function ColorField({ value, live, tip, onNone, showHex, label, fallback 
         </button>
       )}
     </span>
+  );
+}
+
+/** The colour drop-down (Word / Excel / PowerPoint): 자동 or 없음, 테마 색, 표준 색, 최근에 사용한 색, 다른 색… */
+function ColorPalette({ anchor, value, onPick, onNone, onAuto, onMore, onClose }: { anchor: React.RefObject<HTMLElement | null>; value: string | null; onPick: (c: string) => void; onNone?: () => void; onAuto?: () => void; onMore: () => void; onClose: (refocus: boolean) => void }) {
+  const t = useT();
+  const pop = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const cur = normHex(value);
+  const recent = recentColors();
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useLayoutEffect(() => {
+    const a = anchor.current, p = pop.current;
+    if (!a || !p) return;
+    const r = a.getBoundingClientRect();
+    const pw = p.offsetWidth, ph = p.offsetHeight;
+    const left = Math.max(6, Math.min(r.left, window.innerWidth - pw - 6));
+    const top = r.bottom + 4 + ph <= window.innerHeight - 6 ? r.bottom + 4 : Math.max(6, r.top - 4 - ph);
+    setPos({ left, top });
+    (p.querySelector<HTMLButtonElement>(".cp-cell.on") ?? p.querySelector<HTMLButtonElement>("button"))?.focus();
+  }, [anchor]);
+
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      if (pop.current?.contains(e.target as Node) || anchor.current?.contains(e.target as Node)) return;
+      closeRef.current(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      closeRef.current(true);
+    };
+    const close = () => closeRef.current(false);
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("blur", close);
+    };
+  }, [anchor]);
+
+  // arrow keys walk the swatches ten to a row; Enter / Space picks (a button)
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -10, ArrowDown: 10 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const cells = Array.from(pop.current?.querySelectorAll<HTMLButtonElement>(".cp-cell") ?? []);
+    const i = cells.indexOf(document.activeElement as HTMLButtonElement);
+    cells[i < 0 ? 0 : Math.max(0, Math.min(cells.length - 1, i + step))]?.focus();
+  };
+
+  const cell = (c: string, name: string, key: string | number) => (
+    <button key={key} type="button" className={cx("cp-cell", cur === c && "on")} style={{ background: c }} aria-label={name} aria-pressed={cur === c} data-tip={name} onClick={() => onPick(c)} />
+  );
+  const vName = (v: number) => t(v > 0 ? "shell.color.lighter" : "shell.color.darker", { n: Math.round(Math.abs(v) * 100) });
+
+  return createPortal(
+    <div ref={pop} className="color-pop" role="dialog" aria-label={t("shell.color.palette")} style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden", left: 0, top: 0 }} onKeyDown={onKeyDown}>
+      {onAuto && (
+        <button type="button" className="cp-wide" onClick={onAuto}>
+          <span className="cp-chip" style={{ background: "#000000" }} />
+          {t("shell.color.auto")}
+        </button>
+      )}
+      {onNone && (
+        <button type="button" className={cx("cp-wide", value == null && "on")} onClick={onNone}>
+          <span className="cp-chip none" />
+          {t("shell.color.noColor")}
+        </button>
+      )}
+      <div className="cp-head">{t("shell.color.theme")}</div>
+      <div className="cp-grid cp-theme-top">{OFFICE_THEME.map((c, i) => cell(c, t(`shell.color.t${i}`), c))}</div>
+      <div className="cp-grid cp-theme-vars">
+        {[0, 1, 2, 3, 4].flatMap((row) =>
+          OFFICE_THEME.map((c, i) => {
+            const v = variationsOf(c)[row];
+            return cell(vary(c, v), `${t(`shell.color.t${i}`)}, ${vName(v)}`, `${row}-${i}`);
+          }),
+        )}
+      </div>
+      <div className="cp-head">{t("shell.color.standard")}</div>
+      <div className="cp-grid">{STANDARD_COLORS.map((c, i) => cell(c, t(`shell.color.s${i}`), c))}</div>
+      {recent.length > 0 && (
+        <>
+          <div className="cp-head">{t("shell.color.recent")}</div>
+          <div className="cp-grid">{recent.map((c) => cell(c, c.toUpperCase(), c))}</div>
+        </>
+      )}
+      <div className="cp-sep" />
+      <button type="button" className="cp-wide" onClick={onMore}>
+        <span className="cp-chip more" />
+        {t("shell.color.more")}
+      </button>
+    </div>,
+    document.body,
   );
 }
 

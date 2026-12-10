@@ -10,7 +10,8 @@ import type { Align } from "../../core/types";
 import { useStore } from "../../core/store";
 import { useT } from "../../i18n";
 import { addStyle, applyStyleNow, clearFormattingNow, deleteStyle, galleryStyles, hereNow, labelOf, modifyStyle, setQuick, sheetNow, styleFromSelection, styleUses, updateStyleToMatch } from "../docStyleActions";
-import { Menu, type MenuItem } from "./controls";
+import { ColorField, Menu, type MenuItem } from "./controls";
+import { plainLive } from "./ops";
 import { Icon } from "./Icons";
 import { PopMenu } from "./DocTabs";
 import { RefDialogs } from "./RefDialogs";
@@ -225,7 +226,7 @@ export function StyleEditDialog() {
                 {k === "bold" ? <b>{t("docstyle.glyph.bold")}</b> : k === "italic" ? <i>{t("docstyle.glyph.italic")}</i> : <u>{t("docstyle.glyph.underline")}</u>}
               </button>
             ))}
-            <input type="color" aria-label={t("ribbon.text.color")} value={f.color} onChange={(e) => set({ color: e.target.value })} />
+            <ColorField tip={t("ribbon.text.color")} value={f.color} live={plainLive((v: string) => set({ color: v }))} />
           </div>
           <div className="tools-opt">
             <span>{t("docstyle.align")}</span>
