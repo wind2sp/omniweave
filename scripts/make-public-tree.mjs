@@ -139,7 +139,7 @@ const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|icns|bmp|tiff?|psd|ai|pdf|docx?|x
 export function checkPatterns(account = userInfo().username ?? "") {
   const list = [
     ["user-profile path", /\b[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}(?!<|Public\b|Default\b|you\b|USERNAME\b|\$|%|\*|name\b)[A-Za-z0-9._-]{2,}/i],
-    ["internal work folder", /\b[A-Za-z]:[\\/]{1,2}(omw[-\w]*|ref|tools)\b|\bomw-(migrate|integ|release-prep|target)\b/i],
+    ["internal work folder", /\b[A-Za-z]:[\\/]{1,2}(omw[-\w]*|omniweave(-work|-archive)?|ref|tools)\b|\bomw-(migrate|integ|release-prep|target)\b|\bomniweave-(work|archive)\b/i],
     ["private cloud folder", /Dropbox[\\/]{1,2}9rowpar|9rowpar\/omniweave-/i],
     ["coordination repository", /collaboration_docs|ninerow-main|telegram_ask/i],
     ["development PC name", /\b(windsp|ninerow)\b/], // lower case: the PC names (the company is NINEROW partners),

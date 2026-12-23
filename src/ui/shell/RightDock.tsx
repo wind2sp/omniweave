@@ -7,11 +7,12 @@ import { ANIM_PRESETS, animDuration, type AnimPreset } from "../../core/anim";
 import { draftPage, findPage, useStore } from "../../core/store";
 import type { AnimTrigger, KeyframeAnimation, Page, PageKind, SceneNode } from "../../core/types";
 import { addAnimation, elevatePdf, setPageProps, updateNodes, updateSelected } from "../actions";
-import { ColorField, Field, IconBtn, NumField, Section, Select, Seg, cx } from "./controls";
+import { ColorField, Field, IconBtn, NumField, Section, Select, Seg, SizeRow, cx } from "./controls";
 import { Icon } from "./Icons";
 import { KIND_META, NODE_ICON, NODE_KIND_LABEL } from "./LeftDock";
 import { MediaPanel, TablePanel } from "./NodePanels";
 import { nodeLive, pageLive } from "./ops";
+import { BoxSizeRow, keepRatio, useAspectLock } from "./AspectRow";
 import { BLEND_OPTIONS, TRANSITIONS } from "./Ribbon";
 import { useUI } from "./uiStore";
 import { AlignButtons } from "./ArrangeTools";
@@ -64,6 +65,7 @@ function PageProps({ page }: { page: Page }) {
   const isMaster = page.kind === "MASTER";
   const kinds: PageKind[] = ["DESIGN", "DOCUMENT", "SLIDE", "PDF"];
   const t = useT();
+  const [lock, toggleLock] = useAspectLock();
   return (
     <>
       <Section title={isMaster ? t("dock.props.master") : t("dock.pages.title")}>
@@ -71,8 +73,12 @@ function PageProps({ page }: { page: Page }) {
           <TextInput value={page.name} ariaLabel={t("dock.props.pageName")} onCommit={(v) => setPageProps({ name: v })} />
         </Field>
         <div className="grid2">
-          <NumField label="W" tip={t("dock.width")} value={page.width} min={16} max={16384} unit="px" width={0} live={pageLive<number>((p, v) => (p.width = v), t("dock.props.pageSize"))} />
-          <NumField label="H" tip={t("dock.height")} value={page.height} min={16} max={16384} unit="px" width={0} live={pageLive<number>((p, v) => (p.height = v), t("dock.props.pageSize"))} />
+          <SizeRow
+            on={lock}
+            onToggle={toggleLock}
+            w={<NumField label="W" tip={t("dock.width")} value={page.width} min={16} max={16384} unit="px" width={0} live={pageLive<number>((p, v) => { p.width = v; if (lock) p.height = keepRatio(v, page.width, page.height, 16, 16384, 1); }, t("dock.props.pageSize"))} />}
+            h={<NumField label="H" tip={t("dock.height")} value={page.height} min={16} max={16384} unit="px" width={0} live={pageLive<number>((p, v) => { p.height = v; if (lock) p.width = keepRatio(v, page.height, page.width, 16, 16384, 1); }, t("dock.props.pageSize"))} />}
+          />
         </div>
         <div className="preset-row">
           {(
@@ -213,13 +219,19 @@ export function NodeProps({ nodes }: { nodes: SceneNode[] }) {
 /** On-page width / height of one object (local size × scale); the top-left corner stays put. */
 function SizeFields({ node }: { node: SceneNode }) {
   const sz = boxSize({ t: node.transform, lb: node.type === "RASTER" && !node.crop && !node.adjust ? rasterContentBounds(node) : localBounds(node) });
-  const plain = (dim: "w" | "h") => ({ set: (v: number) => setSelectedSize(dim, v) });
+  const [lock, toggleLock] = useAspectLock();
+  // a text box's height follows its text, so the chain has nothing to keep there
+  const text = node.type === "TEXT";
+  const plain = (dim: "w" | "h") => ({ set: (v: number) => setSelectedSize(dim, v, lock && !text) });
   const t = useT();
   return (
-    <>
-      <NumField label="W" tip={t("dock.props.widthOnPage")} value={Math.round(sz.w * 10) / 10} min={1} precision={1} unit="px" width={0} live={plain("w")} />
-      <NumField label="H" tip={node.type === "TEXT" ? t("dock.props.textHeight") : t("dock.props.heightOnPage")} value={Math.round(sz.h * 10) / 10} min={1} precision={1} unit="px" width={0} disabled={node.type === "TEXT"} live={plain("h")} />
-    </>
+    <SizeRow
+      on={lock && !text}
+      onToggle={toggleLock}
+      disabled={text}
+      w={<NumField label="W" tip={t("dock.props.widthOnPage")} value={Math.round(sz.w * 10) / 10} min={1} precision={1} unit="px" width={0} live={plain("w")} />}
+      h={<NumField label="H" tip={text ? t("dock.props.textHeight") : t("dock.props.heightOnPage")} value={Math.round(sz.h * 10) / 10} min={1} precision={1} unit="px" width={0} disabled={text} live={plain("h")} />}
+    />
   );
 }
 
@@ -290,8 +302,7 @@ function TypeProps({ node }: { node: SceneNode }) {
       return (
         <Section title={t("dock.node.IMAGE")}>
           <div className="grid2">
-            <NumField label="W" tip={t("dock.width")} value={node.width} min={1} precision={1} unit="px" width={0} live={nodeLive<number>(t("dock.props.imageSize"), (x, v) => (x.width = v))} />
-            <NumField label="H" tip={t("dock.height")} value={node.height} min={1} precision={1} unit="px" width={0} live={nodeLive<number>(t("dock.props.imageSize"), (x, v) => (x.height = v))} />
+            <BoxSizeRow node={node} label={t("dock.props.imageSize")} />
           </div>
           <p className="muted-note">{assets[node.assetId] ? `${assets[node.assetId].name} · ${(assets[node.assetId].size / 1024).toFixed(0)}KB` : t("dock.props.noAsset")}</p>
         </Section>

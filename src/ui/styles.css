@@ -2624,6 +2624,20 @@ body.resizing .splitter::after {
 .grid2:first-child {
   margin-top: 0;
 }
+/* W ⛓ H inside a .grid2: one row across both columns, the chain between the two fields */
+.size-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 4px;
+}
+.size-row .num {
+  width: 100% !important;
+}
+.size-row .aspect-chain:not(.on) {
+  color: var(--text-3);
+}
 .preset-row {
   display: flex;
   align-items: center;

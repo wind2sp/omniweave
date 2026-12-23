@@ -242,5 +242,8 @@
   "dock.pages.menu.hide": "Hide Slide",
   "dock.pages.menu.show": "Unhide Slide",
   "dock.pages.menu.delete": "Delete",
-  "dock.pages.nothingToPaste": "Nothing to paste (the copied pages are not in this document)"
+  "dock.pages.nothingToPaste": "Nothing to paste (the copied pages are not in this document)",
+  "aspect.label": "Keep ratio",
+  "aspect.on": "Keep aspect ratio — on: changing the width changes the height in proportion",
+  "aspect.off": "Keep aspect ratio — off: width and height change separately"
 }

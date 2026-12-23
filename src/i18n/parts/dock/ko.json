@@ -242,5 +242,8 @@
   "dock.pages.menu.hide": "슬라이드 숨기기",
   "dock.pages.menu.show": "슬라이드 숨기기 해제",
   "dock.pages.menu.delete": "삭제",
-  "dock.pages.nothingToPaste": "붙여 넣을 쪽이 없습니다(복사한 쪽이 이 문서에 없음)"
+  "dock.pages.nothingToPaste": "붙여 넣을 쪽이 없습니다(복사한 쪽이 이 문서에 없음)",
+  "aspect.label": "비율 유지",
+  "aspect.on": "가로세로 비율 유지 — 켜져 있음: 폭을 바꾸면 높이도 같은 비율로 바뀝니다",
+  "aspect.off": "가로세로 비율 유지 — 꺼져 있음: 폭과 높이를 따로 바꿉니다"
 }

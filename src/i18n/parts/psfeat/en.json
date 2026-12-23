@@ -115,7 +115,6 @@
     "psfeat.isize.unit":  "Unit",
     "psfeat.isize.width":  "Width",
     "psfeat.isize.height":  "Height",
-    "psfeat.isize.link":  "Constrain proportions",
     "psfeat.isize.res":  "Resolution",
     "psfeat.isize.ppi":  "pixels/inch",
     "psfeat.isize.resample":  "Resample",

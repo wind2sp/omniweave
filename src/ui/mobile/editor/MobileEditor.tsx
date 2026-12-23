@@ -220,6 +220,15 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
   }, [session]);
 
   const edited = isEdited(session) && !!session;
+  /** the open text field's own "완료" */
+  const finishText = useRef<(() => Promise<void>) | null>(null);
+  // 저장 while a text is being typed: the text is finished first — its bar and the keyboard lay over the save sheet's
+  // buttons, so the file could not be saved until 완료 was found under it (QA p-sl-save-typing)
+  const openSave = async () => {
+    await finishText.current?.();
+    setSaveKey((n) => n + 1);
+    setSheet("save");
+  };
   const leave = useCallback(async () => {
     if (isEdited(session)) {
       // saving first is the first choice; throwing the edits away is there, marked as such
@@ -373,7 +382,7 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
             {tr("mobile.desk.fullEdit")}
           </button>
         )}
-        <button className="m-btn m-btn-primary m-ed-save" onClick={() => (setSaveKey((n) => n + 1), setSheet("save"))} disabled={!session}>
+        <button className="m-btn m-btn-primary m-ed-save" onClick={() => void openSave()} disabled={!session}>
           {tr("mobile.ed.save")}
         </button>
       </header>
@@ -520,6 +529,7 @@ export function MobileEditor({ doc, onClose, onResult, say, onDesk, resume, onSa
           {...textEdit}
           color={color}
           say={say}
+          finishRef={finishText}
           onClose={() => setTextEdit(null)}
           onNext={(at, caret) => {
             if (at.pageId !== S().pageId) S().set({ pageId: at.pageId, selection: [] });
@@ -1375,7 +1385,7 @@ function LayersSheet({ page, kind, onClose }: { page: Page; kind: EditKind; onCl
  * app, and nothing is written into the document until "done" (one undo step). Bold · size · colour apply to the
  * selected characters (none selected: the whole paragraph).
  */
-function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say }: { page: Page; id: string; para: number; isNew?: boolean; atStart?: number; color: string; onClose: () => void; onNext?: (at: { pageId: string; nodeId: string; para: number }, caret: number) => void; say?: (m: string) => void }) {
+function TextSheet({ page, id, para, isNew, atStart, color, finishRef, onClose, onNext, say }: { finishRef?: { current: (() => Promise<void>) | null }; page: Page; id: string; para: number; isNew?: boolean; atStart?: number; color: string; onClose: () => void; onNext?: (at: { pageId: string; nodeId: string; para: number }, caret: number) => void; say?: (m: string) => void }) {
   const tr = useT();
   const node = page.nodes.find((n) => n.id === id);
   const psd = node?.type === "RASTER" && node.psdText ? node : null;
@@ -1514,6 +1524,11 @@ function TextSheet({ page, id, para, isNew, atStart, color, onClose, onNext, say
     onClose();
   };
   useBackClose(true, () => void finish());
+  useLayoutEffect(() => {
+    if (!finishRef) return;
+    finishRef.current = finish;
+    return () => void (finishRef.current = null);
+  });
 
   const fmt = async (patch: { bold?: boolean; italic?: boolean; underline?: boolean; fontSize?: number; color?: string }) => {
     if (composing.current) return;

@@ -1,5 +1,6 @@
 // Properties panels for TABLE and MEDIA nodes (shown in the right dock).
 
+import { BoxSizeRow } from "./AspectRow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getBlob, makeAsset } from "../../core/assets";
 import { useStore } from "../../core/store";
@@ -244,8 +245,7 @@ export function MediaPanel({ node }: { node: MediaNode }) {
         </div>
       )}
       <div className="grid2">
-        <NumField label="W" tip={tr("dock.width")} value={node.width} min={8} precision={1} unit="px" width={0} live={nodeLive<number>(tr("dock.media.size"), (m, v) => (m.width = v), [node.id])} />
-        <NumField label="H" tip={tr("dock.height")} value={node.height} min={8} precision={1} unit="px" width={0} live={nodeLive<number>(tr("dock.media.size"), (m, v) => (m.height = v), [node.id])} />
+        <BoxSizeRow node={node} label={tr("dock.media.size")} min={8} ids={[node.id]} />
       </div>
     </Section>
   );

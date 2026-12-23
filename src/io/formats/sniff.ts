@@ -77,6 +77,62 @@ export function imageMime(b: Uint8Array): string | null {
 }
 
 /** Pixel size from the file header, or null when unknown. */
+/**
+ * The resolution a PNG (pHYs) or JPEG (JFIF density, else EXIF) says it was made at, in pixels per inch; null when it says none
+ * (or only an aspect ratio, or a value no scanner or program means).
+ */
+export function imageDpi(b: Uint8Array): { x: number; y: number } | null {
+  const say = (x: number, y: number) => (x >= 10 && y >= 10 && x <= 9600 && y <= 9600 ? { x, y } : null);
+  const mime = imageMime(b);
+  if (mime === "image/png") {
+    for (let o = 8; o + 12 <= b.length; ) {
+      const len = u32be(b, o), type = ascii(b, o + 4, 4);
+      if (type === "IDAT" || type === "IEND") return null;
+      // pixels per metre, a whole number: 300 dpi is 11811 — back to a tenth of a dpi
+      if (type === "pHYs" && len === 9 && o + 17 <= b.length) return b[o + 16] === 1 ? say(Math.round(u32be(b, o + 8) * 0.254) / 10, Math.round(u32be(b, o + 12) * 0.254) / 10) : null;
+      o += 12 + len;
+    }
+    return null;
+  }
+  if (mime !== "image/jpeg") return null;
+  // the header segments up to the picture data: Illustrator and Photoshop write theirs (XMP, 8BIM) before the JFIF one
+  let exif: { x: number; y: number } | null = null;
+  for (let o = 2; o + 4 <= b.length && b[o] === 0xff && b[o + 1] !== 0xda && b[o + 1] !== 0xd9; ) {
+    const type = b[o + 1], len = (b[o + 2] << 8) | b[o + 3], at = o + 4;
+    if (type === 0xe0 && len >= 14 && at + 12 <= b.length && ascii(b, at, 4) === "JFIF") {
+      const k = b[at + 7] === 1 ? 1 : b[at + 7] === 2 ? 2.54 : 0;
+      const d = say(((b[at + 8] << 8) | b[at + 9]) * k, ((b[at + 10] << 8) | b[at + 11]) * k);
+      if (d) return d;
+    } else if (type === 0xe1 && ascii(b, at, 4) === "Exif") exif = exifDpi(b.subarray(at + 6, o + 2 + len), say) ?? exif;
+    if (len < 2) break;
+    o += 2 + len;
+  }
+  return exif;
+}
+
+/** XResolution / YResolution / ResolutionUnit of an EXIF block's first directory */
+function exifDpi(b: Uint8Array, say: (x: number, y: number) => { x: number; y: number } | null): { x: number; y: number } | null {
+  if (b.length < 14) return null;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), le = b[0] === 0x49;
+  const ifd = v.getUint32(4, le);
+  if (ifd + 2 > b.length) return null;
+  let x = 0, y = 0, unit = 2;
+  for (let i = 0, n = v.getUint16(ifd, le); i < n; i++) {
+    const e = ifd + 2 + i * 12;
+    if (e + 12 > b.length) break;
+    const tag = v.getUint16(e, le);
+    if (tag === 0x128) unit = v.getUint16(e + 8, le);
+    if (tag !== 0x11a && tag !== 0x11b) continue;
+    const p = v.getUint32(e + 8, le);
+    if (p + 8 > b.length) continue;
+    const r = v.getUint32(p, le) / (v.getUint32(p + 4, le) || 1);
+    if (tag === 0x11a) x = r;
+    else y = r;
+  }
+  const k = unit === 2 ? 1 : unit === 3 ? 2.54 : 0;
+  return say(x * k, y * k);
+}
+
 export function imageSize(b: Uint8Array): { width: number; height: number } | null {
   try {
     const mime = imageMime(b);

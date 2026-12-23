@@ -43,7 +43,7 @@ import { webpToPng } from "../io/webpPolicy";
 import { EXPORTS, heicMessage, exportById, formatForExt, openFilters, sameTypeExport, TEXT_SOURCE_EXTS, type ExportDef } from "../io/formats";
 import { SAVE_CANCELLED } from "../io/errors";
 import { LARGE_MEDIA, probeMedia } from "../io/formats/media";
-import { imageSize, isHeic } from "../io/formats/sniff";
+import { imageDpi, imageSize, isHeic } from "../io/formats/sniff";
 import { journalClear } from "../io/journal";
 import { activeSessionId, claimTab, isPristineActive, newSession, openedHandleOf, openedPathOf, registerSessionPart, removeSession, setOpenedFile, setOpenedHandle, setOpenedPath, setTabBusy, switchTo, tabForPath, useSessions } from "../core/sessions";
 import { packOmw, unpackOmw } from "../io/omw";
@@ -685,12 +685,27 @@ async function measureImage(bytes: Uint8Array, mime: string): Promise<{ width: n
   return size ?? { width: 400, height: 300 };
 }
 
+/**
+ * How large a picture comes in on a page. On a PDF / Illustrator page: its printed size, as Acrobat and Illustrator
+ * place it — the pixels at the resolution the file states (a 300 dpi scan of an A4 sheet covers the A4 page), 72 dpi
+ * when it states none — made smaller only when it is larger than the page. Elsewhere: a pixel per page unit, at most
+ * 80 % of the page.
+ */
+export function placedSize(page: Pick<Page, "width" | "height" | "nodes" | "source">, size: { width: number; height: number }, dpi: { x: number; y: number } | null, vector = false): { width: number; height: number } {
+  const print = page.nodes.some((n) => n.type === "PDF") || /^(pdf|ai)$/.test(page.source?.format ?? "");
+  // page units are 1/96 inch; an SVG's own size already is in them
+  const w = print && !vector ? (size.width * 96) / (dpi?.x ?? 72) : size.width, h = print && !vector ? (size.height * 96) / (dpi?.y ?? 72) : size.height;
+  const most = print ? 1 : 0.8;
+  const k = Math.min(1, (page.width * most) / w, (page.height * most) / h);
+  return { width: w * k, height: h * k };
+}
+
 export async function placeImage(bytes: Uint8Array, mime: string, name: string) {
   const size = await measureImage(bytes, mime);
   const asset = makeAsset(bytes, mime, name);
   const page = currentPage()!;
-  const k = Math.min(1, (page.width * 0.8) / size.width, (page.height * 0.8) / size.height);
-  const node = newImage(asset.id, size.width * k, size.height * k, name);
+  const at = placedSize(page, size, imageDpi(bytes), isSvg(bytes, mime));
+  const node = newImage(asset.id, at.width, at.height, name);
   // typing in a document body: the picture goes into the text at the caret (ui/docFlow.ts)
   if (docHooks.insertInline?.(node, { [asset.id]: asset })) return;
   node.transform = { x: (page.width - node.width) / 2, y: (page.height - node.height) / 2, rotation: 0, scale: 1 };

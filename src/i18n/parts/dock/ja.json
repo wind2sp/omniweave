@@ -242,5 +242,8 @@
   "dock.pages.menu.hide": "非表示スライドに設定",
   "dock.pages.menu.show": "非表示を解除",
   "dock.pages.menu.delete": "削除",
-  "dock.pages.nothingToPaste": "貼り付けるページがありません（コピーしたページがこの文書にありません）"
+  "dock.pages.nothingToPaste": "貼り付けるページがありません（コピーしたページがこの文書にありません）",
+  "aspect.label": "比率を固定",
+  "aspect.on": "縦横比を固定 — オン：幅を変えると高さも同じ比率で変わります",
+  "aspect.off": "縦横比を固定 — オフ：幅と高さを別々に変えます"
 }

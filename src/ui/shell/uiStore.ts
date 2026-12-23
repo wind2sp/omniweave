@@ -58,6 +58,8 @@ interface UIState {
   organizerPanel: "split" | null;
   /** developer read-outs (the Loom render meter in the status bar) — off for everyone else (Settings) */
   devInfo: boolean;
+  /** the chain between W and H in the right panel (and the canvas-size dialog's default): keep the width : height ratio */
+  aspectLock: boolean;
   /** reviewer name for new comments and tracked changes (Settings; empty = the language's word for 'author', never the PC account) */
   reviewAuthor: string;
   /** command search (Alt+Q), preferences, keyboard shortcuts or About, or null */
@@ -80,7 +82,7 @@ export interface SnapTo {
 export const DEFAULT_SNAP_TO: SnapTo = { grid: true, guides: true, page: true, objects: true, spacing: true };
 
 const KEY = "omniweave.ui.v1";
-const PERSIST: (keyof UIState)[] = ["theme", "uiScale", "leftOpen", "rightOpen", "leftW", "rightW", "leftTab", "rightTab", "rulers", "guides", "guidesLocked", "grid", "snap", "snapTo", "rulerUnit", "grids", "alignRef", "devInfo", "reviewAuthor", "autoSave"];
+const PERSIST: (keyof UIState)[] = ["theme", "uiScale", "leftOpen", "rightOpen", "leftW", "rightW", "leftTab", "rightTab", "rulers", "guides", "guidesLocked", "grid", "snap", "snapTo", "rulerUnit", "grids", "alignRef", "devInfo", "aspectLock", "reviewAuthor", "autoSave"];
 const UNIT_VALUES = ["auto", "px", "mm", "cm", "pt", "in"];
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
 
@@ -132,6 +134,7 @@ export const useUI = create<UIState>((set) => ({
   organizer: false,
   organizerPanel: null,
   devInfo: bool(saved.devInfo, false),
+  aspectLock: bool(saved.aspectLock, false),
   reviewAuthor: typeof saved.reviewAuthor === "string" ? saved.reviewAuthor.slice(0, 80) : "",
   shellDialog: null,
   set: (p) => set(p),

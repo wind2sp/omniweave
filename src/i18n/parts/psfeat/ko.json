@@ -115,7 +115,6 @@
     "psfeat.isize.unit":  "단위",
     "psfeat.isize.width":  "폭",
     "psfeat.isize.height":  "높이",
-    "psfeat.isize.link":  "가로세로 비율 고정",
     "psfeat.isize.res":  "해상도",
     "psfeat.isize.ppi":  "픽셀/인치",
     "psfeat.isize.resample":  "리샘플링",

@@ -9,6 +9,7 @@
 #   환경: OMW_ANDROID_ENV가 가리키는 파일, 없으면 저장소 폴더 옆의 android-env.ps1이 있으면 읽고, 없으면 JAVA_HOME·ANDROID_HOME·PATH(node·cargo·python)를 그대로 씀
 param([string]$Targets = "x86_64", [switch]$Release, [switch]$Aab, [string]$Root = '', [string]$TargetDir = '')
 $omwEnv = if ($env:OMW_ANDROID_ENV) { $env:OMW_ANDROID_ENV } else { Join-Path (Split-Path (Resolve-Path "$PSScriptRoot\..").Path -Parent) 'android-env.ps1' }
+if (-not (Test-Path $omwEnv)) { $omwEnv = Join-Path (Split-Path (Resolve-Path "$PSScriptRoot\..").Path -Parent) 'tools\android-env.ps1' }
 if (Test-Path $omwEnv) { . $omwEnv }
 if (-not $Root) { $Root = (Resolve-Path "$PSScriptRoot\..").Path }
 if (-not $TargetDir) { $TargetDir = "$Root\src-tauri\target" }

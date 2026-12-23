@@ -242,5 +242,8 @@
   "dock.pages.menu.hide": "隐藏幻灯片",
   "dock.pages.menu.show": "取消隐藏",
   "dock.pages.menu.delete": "删除",
-  "dock.pages.nothingToPaste": "没有可粘贴的页（复制的页不在此文档中）"
+  "dock.pages.nothingToPaste": "没有可粘贴的页（复制的页不在此文档中）",
+  "aspect.label": "锁定比例",
+  "aspect.on": "锁定宽高比 — 已开启：改宽度时高度按同一比例变化",
+  "aspect.off": "锁定宽高比 — 已关闭：宽度和高度分别更改"
 }

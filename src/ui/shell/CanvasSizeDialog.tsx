@@ -8,7 +8,7 @@ import { currentPage } from "../../core/store";
 import { useT } from "../../i18n";
 import { CANVAS_MAX, canvasField, canvasTarget, resizeCanvas, type CanvasUnit } from "../canvasActions";
 import { Modal } from "./Dialogs";
-import { Select } from "./controls";
+import { AspectChain, Select } from "./controls";
 import { useUI } from "./uiStore";
 
 const close = () => useUI.getState().set({ shellDialog: null });
@@ -30,14 +30,17 @@ export function CanvasSizeDialog() {
   const [fill, setFill] = useState<FillChoice>("background");
   const [custom, setCustom] = useState("#808080");
   const [editing, setEditing] = useState<{ key: "w" | "h"; text: string } | null>(null);
+  // the chain: off at first (Photoshop's Canvas Size has none); on, the other side keeps the current ratio
+  const [link, setLink] = useState(false);
   const bad = !(w >= 1 && h >= 1);
 
   const field = (key: "w" | "h", label: string) => {
     const px = key === "w" ? w : h, c = key === "w" ? cur.w : cur.h, set = key === "w" ? setW : setH;
+    const oc = key === "w" ? cur.h : cur.w, setOther = key === "w" ? setH : setW;
     const shown = canvasField(px, c, unit, relative);
     return (
       <label className="tools-opt" key={key}>
-        <span>{label}</span>
+        <span style={{ minWidth: 40, whiteSpace: "nowrap" }}>{label}</span>
         <input
           type="number"
           aria-label={label}
@@ -48,7 +51,9 @@ export function CanvasSizeDialog() {
           onChange={(e) => {
             setEditing({ key, text: e.target.value });
             const v = canvasTarget(Number(e.target.value), c, unit, relative);
-            set(e.target.value.trim() && Number.isFinite(v) ? v : NaN);
+            const ok = e.target.value.trim() !== "" && Number.isFinite(v);
+            set(ok ? v : NaN);
+            if (link && ok && v >= 1) setOther(Math.max(1, Math.round((v * oc) / c)));
           }}
           style={{ width: 96 }}
         />
@@ -62,9 +67,20 @@ export function CanvasSizeDialog() {
     <Modal labelledBy="canvassize-title" className="modal-sm" onClose={close}>
       <h2 id="canvassize-title">{t("canvas.size.title")}</h2>
       <p className="modal-sub">{t("canvas.size.current", { w: cur.w, h: cur.h })}</p>
-      <div className="tools-opt">
-        {field("w", t("canvas.size.width"))}
-        {field("h", t("canvas.size.height"))}
+      <div className="tools-opt" style={{ alignItems: "center" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {field("w", t("canvas.size.width"))}
+          {field("h", t("canvas.size.height"))}
+        </div>
+        <AspectChain
+          on={link}
+          withLabel
+          onToggle={() => {
+            // turning it on brings the height in line with the width already typed
+            if (!link && w >= 1) setH(Math.max(1, Math.round((w * cur.h) / cur.w)));
+            setLink(!link);
+          }}
+        />
       </div>
       <div className="tools-opt">
         <span>{t("canvas.size.unit")}</span>

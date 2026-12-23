@@ -12,7 +12,7 @@ import { currentPage, draftPage, useStore } from "../../core/store";
 import type { Page, PixelTile, RasterNode, SceneNode } from "../../core/types";
 import { t, useT } from "../../i18n";
 import { Modal } from "../shell/Dialogs";
-import { Select } from "../shell/controls";
+import { AspectChain, Select } from "../shell/controls";
 
 const S = () => useStore.getState();
 
@@ -154,9 +154,7 @@ function ImageSizeBody() {
             </label>
           ))}
         </div>
-        <button type="button" className={link ? "btn btn-primary" : "btn btn-ghost"} aria-pressed={link} title={t("psfeat.isize.link")} aria-label={t("psfeat.isize.link")} onClick={() => setLink(!link)} style={{ width: 32, height: 52, padding: 0 }}>
-          <svg viewBox="0 0 12 20" width="12" height="20" aria-hidden="true"><path d="M3 2h4v5M3 18h4v-5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d={link ? "M7 7v6" : "M7 8v1M7 11v1"} stroke="currentColor" strokeWidth="1.4" /></svg>
-        </button>
+        <AspectChain on={link} onToggle={() => setLink(!link)} withLabel />
       </div>
       <label className="tools-opt">
         <span style={{ minWidth: 40 }}>{t("psfeat.isize.res")}</span>

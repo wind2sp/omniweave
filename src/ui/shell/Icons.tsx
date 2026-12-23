@@ -698,6 +698,20 @@ const P: Record<string, ReactNode> = {
     </>
   ),
   link: <path d="M8.5 11.5 11.5 8.5M7.2 9.4 5.6 11a2.6 2.6 0 0 0 3.7 3.7l1.6-1.6m-2-6.5 1.6-1.6A2.6 2.6 0 0 1 14.2 8.6l-1.6 1.6" strokeLinecap="round" />,
+  /** W ⛓ H: the ratio is kept (two joined links) */
+  chain: (
+    <>
+      <rect x="1.8" y="7" width="9" height="6" rx="3" />
+      <rect x="9.2" y="7" width="9" height="6" rx="3" />
+    </>
+  ),
+  /** W ⛓ H: free (the links apart, a break between) */
+  chainBroken: (
+    <>
+      <path d="M7.5 7H4.8a3 3 0 0 0 0 6h2.7M12.5 7h2.7a3 3 0 0 1 0 6h-2.7" />
+      <path d="M10 4.5v2M10 13.5v2" strokeLinecap="round" />
+    </>
+  ),
   info: (
     <>
       <circle cx="10" cy="10" r="6.5" />

@@ -800,4 +800,33 @@ export function Section({ title, children, actions }: { title: string; children:
   );
 }
 
+/** The chain between a width and a height field (Photoshop · Illustrator · PowerPoint): pressed = keep the ratio. */
+export function AspectChain({ on, onToggle, disabled, withLabel }: { on: boolean; onToggle: () => void; disabled?: boolean; withLabel?: boolean }) {
+  const t = useT();
+  return (
+    <IconBtn
+      icon={on ? "chain" : "chainBroken"}
+      tip={on ? t("aspect.on") : t("aspect.off")}
+      pressed={on}
+      disabled={disabled}
+      size="sm"
+      className="aspect-chain"
+      onClick={onToggle}
+    >
+      {withLabel ? t("aspect.label") : undefined}
+    </IconBtn>
+  );
+}
+
+/** W ⛓ H on one row, spanning both columns of a .grid2. */
+export function SizeRow({ w, h, on, onToggle, disabled }: { w: ReactNode; h: ReactNode; on: boolean; onToggle: () => void; disabled?: boolean }) {
+  return (
+    <div className="size-row">
+      {w}
+      <AspectChain on={on} onToggle={onToggle} disabled={disabled} />
+      {h}
+    </div>
+  );
+}
+
 export { cx };
