@@ -2,13 +2,13 @@
   "_help": "홈페이지 설정. 수정 후 이 파일만 다시 올리면 됩니다. 자세한 설명은 README.txt [config.json] 참고.",
   "siteUrl": "",
   "copyright": "© 2026 NINEROW partners Co., Ltd. and Omniweave contributors · wind2sp@9rowpar.com",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "released": true,
-  "releaseDate": "2026-12-10",
+  "releaseDate": "2026-12-24",
   "notes": [
-    "색을 고르는 곳마다 Office처럼 테마 색·표준 색 팔레트와 '다른 색…'",
-    "색을 고른 뒤 바로 다른 셀을 누르거나 Enter를 눌러도 고른 색이 적용됨",
-    "휴대폰 '상세 편집'에서 가끔 빈 페이지로 넘어가던 문제 고침"
+    "PDF에 추가한 이미지가 파일에 적힌 해상도에 맞춰 원래 크기로 들어감",
+    "크기를 바꿀 때 가로세로 비율을 유지하는 사슬 버튼(속성 칸·캔버스 크기·이미지 크기)",
+    "휴대폰에서 글을 쓰다가 바로 '저장'을 눌러도 저장 창이 가려지지 않음"
   ],
   "repoPublic": true,
   "repoUrl": "https://github.com/wind2sp/omniweave",
