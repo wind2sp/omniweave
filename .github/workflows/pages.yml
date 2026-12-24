@@ -49,7 +49,7 @@ jobs:
         # OMW_WEB=1: manifest, home-screen icons and the offline service worker (scripts/web-pwa.mjs) — web build only
         env:
           OMW_WEB: "1"
-          APP_RELEASE_REF: 6180ed9b20fd066690fbfe8b13d31c994d5549a2
+          APP_RELEASE_REF: 9427b2b5969f28cd5208063abc09f8552dd8d783
         run: |
           git fetch --no-tags --depth 1 origin "$APP_RELEASE_REF"
           git worktree add --detach "$RUNNER_TEMP/app-release" "$APP_RELEASE_REF"
