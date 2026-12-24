@@ -48,7 +48,7 @@
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="omniweave.workspace">
             <uap:DisplayName>ms-resource:FileTypeWorkspace</uap:DisplayName>
-            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:Logo>Assets\FileWorkspace.png</uap:Logo>
             <uap:SupportedFileTypes>
               <uap:FileType ContentType="application/x-omniweave">.omw</uap:FileType>
             </uap:SupportedFileTypes>
@@ -57,7 +57,7 @@
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="omniweave.documents">
             <uap:DisplayName>ms-resource:FileTypeDocuments</uap:DisplayName>
-            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:Logo>Assets\FileDocument.png</uap:Logo>
             <uap:SupportedFileTypes>
               <!-- the same types as src-tauri/windows/open-with.json "msix": "omniweave.documents" (tests/openWith.test.ts) -->
               <uap:FileType>.docx</uap:FileType>
@@ -84,7 +84,7 @@
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="omniweave.graphics">
             <uap:DisplayName>ms-resource:FileTypeGraphics</uap:DisplayName>
-            <uap:Logo>Assets\Square44x44Logo.png</uap:Logo>
+            <uap:Logo>Assets\FileGraphics.png</uap:Logo>
             <uap:SupportedFileTypes>
               <!-- the same types as src-tauri/windows/open-with.json "msix": "omniweave.graphics" -->
               <uap:FileType>.png</uap:FileType>

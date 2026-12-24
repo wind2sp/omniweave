@@ -1,6 +1,6 @@
 [package]
 name = "omniweave"
-version = "0.2.8"
+version = "0.2.9"
 description = "Omniweave (오메) — 6-in-1 studio"
 authors = ["NINEROW partners Co., Ltd.", "Omniweave contributors"]
 license = "GPL-3.0-or-later"
@@ -39,7 +39,7 @@ rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
 # Windows Spell Checking API (src/spell.rs). Microsoft's own crate, already in the tree through Tauri (wry,
 # webview2-com): pinned to the version Cargo.lock has, MIT OR Apache-2.0; only two more API features are compiled in.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = ["Win32_Globalization", "Win32_System_Com"] }
+windows = { version = "=0.62.2", features = ["Win32_Globalization", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [profile.release]
 codegen-units = 1

@@ -10,7 +10,7 @@ npx tauri build --no-bundle                                  # <target>\release\
 node scripts/make-msix.mjs                                   # release\Omniweave-<버전>.0.msix
 ```
 
-- 필요: Windows 10/11 SDK의 `makeappx.exe`·`makepri.exe`(`C:\Program Files (x86)\Windows Kits\10\bin\<버전>\x64`), Pillow가 있는 Python
+- 필요: Windows 10/11 SDK의 `makeappx.exe`·`makepri.exe`(`C:\Program Files (x86)\Windows Kits\10\bin\<버전>\x64`), Pillow·numpy가 있는 Python
   (`OMW_PYTHON`으로 지정 가능 — 아이콘은 `assets/make_icon.py --msix`가 그림).
 - 패키지 버전은 package.json 버전 뒤에 `.0`(0.2.0 → 0.2.0.0). Store는 네 번째 자리가 0이어야 합니다.
 - 중간 결과는 `release\msix-work\`(`layout\` = 패키지에 들어가는 그대로, `pri\` = 아이콘·언어별 문구).

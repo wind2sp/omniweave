@@ -240,6 +240,7 @@ pub fn finish_update(args: &[String]) -> i32 {
     match swap_in(&me, &target, 60, Duration::from_millis(500)) {
         Ok(()) => {
             log(&format!("finish-update: replaced {}", target.display()));
+            refresh_shell_icon(&target);
             match launch(&target, &[]) {
                 Ok(()) => {
                     log("finish-update: restarted");
@@ -258,6 +259,25 @@ pub fn finish_update(args: &[String]) -> i32 {
         }
     }
 }
+
+/// Explorer remembers an exe's icon by its path, so a new icon in the same file kept showing the old picture: tell it
+/// that the picture it holds for this exe is out of date (the installer does the same, scripts/open-with.mjs).
+#[cfg(windows)]
+pub fn refresh_shell_icon(exe: &Path) {
+    use windows::core::HSTRING;
+    use windows::Win32::UI::Shell::{SHChangeNotify, SHUpdateImageW, Shell_GetCachedImageIndexW, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSH, SHCNF_PATHW};
+    let path = HSTRING::from(exe.as_os_str());
+    unsafe {
+        let index = Shell_GetCachedImageIndexW(&path, 0, 0);
+        SHUpdateImageW(&path, 0, 0, index);
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr() as *const _), None);
+        // flush: this process exits right after, and undelivered notices would go with it
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH, None, None);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn refresh_shell_icon(_exe: &Path) {}
 
 /// Download `url` to `dest`, calling `progress(got, total)` now and then. Only https, or http to this PC (local tests).
 pub async fn download(url: &str, dest: &Path, mut progress: impl FnMut(u64, u64)) -> Result<u64, String> {

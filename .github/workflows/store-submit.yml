@@ -62,7 +62,7 @@ jobs:
         name: MSIX
         shell: pwsh
         run: |
-          python -m pip install --quiet pillow
+          python -m pip install --quiet pillow numpy
           $env:OMW_PYTHON = (Get-Command python).Source
           node scripts/make-msix.mjs --exe $env:EXE --out release
           "MSIX=$((Get-ChildItem release -Filter *.msix | Select-Object -First 1).FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8

@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { FORMATS } from "../src/io/formats";
 // @ts-expect-error plain .mjs script, no types
-import { BEGIN, END, HOOKS_PATH, nshSection, readSpec, registryEntries, withSection } from "../scripts/open-with.mjs";
+import { BEGIN, END, HOOKS_PATH, ICON_PATH, fileIconName, iconName, nshSection, readSpec, registryEntries, withSection } from "../scripts/open-with.mjs";
 
 interface ProgId {
   id: string;
+  icon: string;
   msix: string;
   en: string;
   ko: string;
@@ -61,6 +62,29 @@ describe("NSIS hooks", () => {
         expect(name).toMatch(/^Omniweave\.[A-Za-z]+$/);
       }
     }
+  });
+  it("points Explorer to an icon file named after its content, so a new icon shows at once", () => {
+    const name = iconName(readFileSync(ICON_PATH));
+    expect(name).toMatch(/^omniweave-app-[0-9a-f]{8}\.ico$/);
+    expect(iconName(Buffer.from("another picture"))).not.toBe(name);
+    const icons = (registryEntries(spec) as [string, string, unknown][]).filter(([k]) => k.endsWith("\\DefaultIcon"));
+    expect(icons.length).toBe(spec.progIds.length + 2); // the types, the app, .omw
+    const own = `$INSTDIR\\icons\\${fileIconName("omw")}`;
+    const of = (key: string) => icons.find(([k]) => k === `Software\\Classes\\${key}\\DefaultIcon`)?.[2];
+    // each type its own picture; the app entry and .omw the plain sheet with the ring, never the app tile
+    for (const p of spec.progIds) expect(of(p.id)).toBe(`$INSTDIR\\icons\\${fileIconName(p.icon)}`);
+    expect(new Set(spec.progIds.map((p) => p.icon)).size).toBe(spec.progIds.length);
+    expect(of("Applications\\${MAINBINARYNAME}.exe")).toBe(own);
+    expect(of("Omniweave Workspace")).toBe(own);
+    // .omw: the key is Tauri's association name
+    const conf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+    expect(icons.map(([k]) => k)).toContain(`Software\\Classes\\${conf.bundle.fileAssociations[0].name}\\DefaultIcon`);
+    const sec: string = nshSection(spec);
+    for (const n of [name, ...["omw", ...spec.progIds.map((p) => p.icon)].map((k) => fileIconName(k))]) expect(sec).toContain(`File "/oname=$INSTDIR\\icons\\${n}"`);
+    expect(sec).toContain("SHUpdateImageW");
+    // the shortcuts too, in an update as well (the installer template leaves existing ones alone)
+    for (const d of ["$DESKTOP", "$SMPROGRAMS", "User Pinned\\TaskBar"]) expect(sec).toContain(`${d}\\\${PRODUCTNAME}.lnk"`);
+    expect(hooks).toMatch(/!macro NSIS_HOOK_PREUNINSTALL[\s\S]*?icons\\omniweave-\*\.ico[\s\S]*?RMDir "\$INSTDIR\\icons"[\s\S]*?!macroend/);
   });
   it("registers the app, each type and each extension; the uninstaller removes the same", () => {
     const e = registryEntries(spec) as [string, string, unknown][];

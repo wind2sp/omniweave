@@ -1,109 +1,32 @@
-"""Omniweave (오메) app icon generator.
+"""Omniweave (오메) icon generator: every icon file of the app, drawn by icon_art.py.
 
-Symbol: a woven ring — three interlaced thread bands (violet / teal / coral) form an "O",
-over a dark rounded tile; a 2x2 pixel-tile mark sits in the centre (the Loom engine's tiles).
-Small sizes (<= 40px) drop the tile mark and thicken the ring so it stays legible.
+App icon: three cut-felt bands (violet / teal / coral) lap over each other three times and form an "O" with a 2x2 tile
+mark in the centre (the Loom engine's tiles), on a cream tile. 40 px and below use a drawing fitted to the pixels.
+File icons (Explorer, src-tauri/icons/files): a cream sheet with a quiet drawing of the kind and a small ring.
 
-Outputs: app.ico (16..256), app.png (1024), app_small.png (64), preview.png (light/dark sheet),
+Outputs: app.ico (16..256), app.png (1024), app_small.png (64), preview.png and preview_files.png (light/dark sheets),
+src-tauri/icons (desktop bundle, file type icons; afterwards run `node scripts/open-with.mjs`),
 src/web/icons (web app: manifest icons, maskable, apple-touch-icon, iPhone start-up images; `--web` writes only these)
 and public/app_small.png for the web build (the favicon; the 1024 px master stays here).
+Needs Pillow and numpy.
 """
 from __future__ import annotations
 
-import math
 import os
 import shutil
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
+
+from icon_art import BG, FILE_KINDS, app_icon as render, file_icon, ring, ring_mono
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SS = 4  # supersampling factor
+SS = 4  # supersampling factor (round masks)
 
-VIOLET = (124, 92, 255)
-TEAL = (34, 211, 197)
-CORAL = (255, 107, 129)
-BG_TOP = (30, 24, 58)
-BG_BOT = (12, 11, 22)
+SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 
 
-def lerp(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def rounded_bg(size: int) -> Image.Image:
-    grad = Image.new("RGB", (1, 256))
-    for y in range(256):
-        grad.putpixel((0, y), lerp(BG_TOP, BG_BOT, y / 255))
-    grad = grad.resize((size, size))
-    mask = Image.new("L", (size, size), 0)
-    r = int(size * 0.225)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=r, fill=255)
-    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    out.paste(grad, (0, 0), mask)
-    # subtle inner highlight on the top edge
-    hl = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(hl).rounded_rectangle([size * 0.02, size * 0.02, size * 0.98, size * 0.6], radius=r, fill=28)
-    hl = hl.filter(ImageFilter.GaussianBlur(size * 0.04))
-    white = Image.new("RGBA", (size, size), (255, 255, 255, 0))
-    white.putalpha(Image.composite(hl, Image.new("L", (size, size), 0), mask))
-    return Image.alpha_composite(out, white)
-
-
-def band(draw: ImageDraw.ImageDraw, cx, cy, radius, width, start, end, color, steps=90, end_cap=True):
-    """Thick arc with round caps, drawn as one annular-sector polygon (no seams)."""
-    ro, ri = radius + width / 2, radius - width / 2
-    outer, inner = [], []
-    for i in range(steps + 1):
-        a = math.radians(start + (end - start) * i / steps)
-        outer.append((cx + ro * math.cos(a), cy + ro * math.sin(a)))
-        inner.append((cx + ri * math.cos(a), cy + ri * math.sin(a)))
-    draw.polygon(outer + inner[::-1], fill=color)
-    for ang in ((start, end) if end_cap else (start,)):
-        a = math.radians(ang)
-        x, y = cx + radius * math.cos(a), cy + radius * math.sin(a)
-        draw.ellipse([x - width / 2, y - width / 2, x + width / 2, y + width / 2], fill=color)
-
-
-def woven_ring(size: int, detailed: bool) -> Image.Image:
-    S = size * SS
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    cx = cy = S / 2
-    radius = S * (0.285 if detailed else 0.30)
-    width = S * (0.115 if detailed else 0.17)
-    gap = width * 0.28  # dark outline that sells the over/under weave
-    colors = [VIOLET, TEAL, CORAL]
-    spans = [(-90 - 30, 30 - 20), (30 - 30, 150 - 20), (150 - 30, 270 - 20)]
-    # pass 1: all bands with dark outline
-    for (a, b), col in zip(spans, colors):
-        band(d, cx, cy, radius, width + gap, a, b, (*BG_BOT, 255))
-        band(d, cx, cy, radius, width, a, b, (*col, 255))
-    # pass 2: re-draw the head of the first band over the tail of the last (interlace)
-    a, b = spans[0]
-    band(d, cx, cy, radius, width + gap, a, a + 28, (*BG_BOT, 255), steps=30, end_cap=False)
-    band(d, cx, cy, radius, width, a, a + 34, (*VIOLET, 255), steps=30, end_cap=False)
-    if detailed:
-        # 2x2 pixel tiles in the centre (Loom tiles)
-        t = S * 0.072
-        g = S * 0.018
-        x0 = cx - t - g / 2
-        y0 = cy - t - g / 2
-        tile_cols = [(255, 255, 255, 235), (255, 255, 255, 120), (255, 255, 255, 120), (255, 255, 255, 235)]
-        k = 0
-        for j in range(2):
-            for i in range(2):
-                x = x0 + i * (t + g)
-                y = y0 + j * (t + g)
-                d.rounded_rectangle([x, y, x + t, y + t], radius=t * 0.22, fill=tile_cols[k])
-                k += 1
-    return img.resize((size, size), Image.LANCZOS)
-
-
-def render(size: int) -> Image.Image:
-    detailed = size > 40
-    bg = rounded_bg(size * SS).resize((size, size), Image.LANCZOS)
-    ring = woven_ring(size, detailed)
-    return Image.alpha_composite(bg, ring)
+# the package's three type groups (AppxManifest.template.xml uap:Logo); one picture each
+MSIX_FILES = {"FileWorkspace": "omw", "FileDocument": "doc", "FileGraphics": "image"}
 
 
 def msix_assets(dest: str) -> int:
@@ -144,6 +67,8 @@ def msix_assets(dest: str) -> int:
         img = icon(t)
         for suffix in ("", "_altform-unplated", "_altform-lightunplated"):
             save(img, f"Square44x44Logo.targetsize-{t}{suffix}.png")
+        for name, kind in MSIX_FILES.items():
+            save(file_icon(t, kind), f"{name}.targetsize-{t}.png")
     return count
 
 
@@ -159,11 +84,9 @@ IPHONE_SPLASH = [
 def full_bleed(size: int) -> Image.Image:
     """Opaque square without rounded corners: the home screen / launcher cuts its own shape (iOS rounds the corners,
     Android masks to a circle or squircle). The ring stays inside the maskable safe zone (radius 40 %)."""
-    grad = Image.new("RGB", (1, 256))
-    for y in range(256):
-        grad.putpixel((0, y), lerp(BG_TOP, BG_BOT, y / 255))
-    out = grad.resize((size, size)).convert("RGBA")
-    return Image.alpha_composite(out, woven_ring(size, size > 40))
+    out = square_bg(size)
+    out.alpha_composite(ring(size))
+    return out
 
 
 def web_icons(dest: str) -> int:
@@ -198,18 +121,22 @@ DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
 
 def square_bg(size: int) -> Image.Image:
     """The tile's gradient without the rounded corners (adaptive icon background, Play icon: the launcher / store masks it)."""
-    grad = Image.new("RGB", (1, 256))
-    for y in range(256):
-        grad.putpixel((0, y), lerp(BG_TOP, BG_BOT, y / 255))
-    return grad.resize((size, size)).convert("RGBA")
+    col = Image.new("RGB", (1, size))
+    for y in range(size):
+        t = y / max(1, size - 1)
+        col.putpixel((0, y), tuple(round(BG[0][i] + (BG[1][i] - BG[0][i]) * t) for i in range(3)))
+    return col.resize((size, size)).convert("RGBA")
 
 
-def ring_on(size: int, frac: float, detailed: bool = True) -> Image.Image:
-    """The woven ring on a transparent square, its outer edge `frac` of the side across (centred)."""
-    outer = 2 * (0.285 + 0.115 / 2 + 0.115 * 0.28 / 2) if detailed else 2 * (0.30 + 0.17 / 2 + 0.17 * 0.28 / 2)
-    n = max(1, round(size * frac / outer))
+def ring_on(size: int, frac: float, draw=ring) -> Image.Image:
+    """The ring on a transparent square, its outer edge `frac` of the side across (centred)."""
+    big = draw(1024 if draw is ring else 512)
+    big = big.crop(big.getbbox())
+    n = max(1, round(size * frac))
+    k = n / max(big.size)
+    big = big.resize((max(1, round(big.width * k)), max(1, round(big.height * k))), Image.LANCZOS)
     out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    out.alpha_composite(woven_ring(n, detailed), ((size - n) // 2, (size - n) // 2))
+    out.alpha_composite(big, ((size - big.width) // 2, (size - big.height) // 2))
     return out
 
 
@@ -225,15 +152,11 @@ def android_assets(res: str) -> int:
         ring_on(fg, 0.58).save(os.path.join(d, "ic_launcher_foreground.png"), optimize=True)
         square_bg(fg).save(os.path.join(d, "ic_launcher_background.png"), optimize=True)
         # themed icon (Android 13+): the launcher tints the shape, only the alpha counts
-        # (the bands and tiles only: the dark outline between the bands stays a gap, so the weave still shows)
-        r, g, b, a = ring_on(fg, 0.58).split()
-        lum = Image.merge("RGB", (r, g, b)).convert("L").point(lambda v: 255 if v > 70 else 0)
-        mono = Image.composite(a, Image.new("L", (fg, fg), 0), lum)
-        Image.merge("RGBA", (Image.new("L", (fg, fg), 255),) * 3 + (mono,)).save(os.path.join(d, "ic_launcher_monochrome.png"), optimize=True)
+        ring_on(fg, 0.58, ring_mono).save(os.path.join(d, "ic_launcher_monochrome.png"), optimize=True)
         legacy = round(48 * k)
         render(legacy).save(os.path.join(d, "ic_launcher.png"), optimize=True)
-        sq = square_bg(legacy * SS).resize((legacy, legacy), Image.LANCZOS)
-        sq.alpha_composite(ring_on(legacy, 0.74, legacy > 40))
+        sq = square_bg(legacy)
+        sq.alpha_composite(ring_on(legacy, 0.74))
         mask = Image.new("L", (legacy * SS, legacy * SS), 0)
         ImageDraw.Draw(mask).ellipse([0, 0, legacy * SS - 1, legacy * SS - 1], fill=255)
         rnd = Image.new("RGBA", (legacy, legacy), (0, 0, 0, 0))
@@ -245,9 +168,46 @@ def android_assets(res: str) -> int:
 
 def play_icon(path: str) -> None:
     """Google Play store icon: 512 × 512, full square (Play rounds the corners itself), no transparency."""
-    img = square_bg(512 * SS).resize((512, 512), Image.LANCZOS)
+    img = square_bg(512)
     img.alpha_composite(ring_on(512, 0.74))
     img.convert("RGB").save(path, optimize=True)
+
+
+def save_ico(path: str, draw) -> None:
+    imgs = {n: draw(n) for n in SIZES}
+    imgs[256].save(path, sizes=[(n, n) for n in SIZES], append_images=[imgs[n] for n in SIZES if n != 256])
+
+
+def desktop_icons(dest: str) -> int:
+    """src-tauri/icons: the exe / installer icon, the PNG sizes Tauri's bundle lists, and one .ico per file kind."""
+    files = os.path.join(dest, "files")
+    os.makedirs(files, exist_ok=True)
+    save_ico(os.path.join(dest, "icon.ico"), render)
+    for kind in FILE_KINDS:
+        save_ico(os.path.join(files, kind + ".ico"), lambda n, k=kind: file_icon(n, k))
+    named = {"32x32": 32, "128x128": 128, "128x128@2x": 256, "icon": 512, "StoreLogo": 50}
+    named.update({f"Square{n}x{n}Logo": n for n in (30, 44, 71, 89, 107, 142, 150, 284, 310)})
+    for name, n in named.items():
+        render(n).save(os.path.join(dest, name + ".png"), optimize=True)
+    render(1024).save(os.path.join(dest, "icon.icns"))
+    return len(named) + len(FILE_KINDS) + 2
+
+
+def preview(rows: list, path: str) -> None:
+    """Every size of each drawing on a light and a dark background."""
+    pad = 24
+    w = sum(SIZES) + pad * (len(SIZES) + 1)
+    h = pad + (256 + pad) * len(rows)
+    sheet = Image.new("RGBA", (w * 2, h), (255, 255, 255, 255))
+    ImageDraw.Draw(sheet).rectangle([w, 0, w * 2, h], fill=(32, 33, 38, 255))
+    for j, draw in enumerate(rows):
+        imgs = [draw(n) for n in SIZES]
+        for x0 in (0, w):
+            x = x0 + pad
+            for n, im in zip(SIZES, imgs):
+                sheet.alpha_composite(im, (x, pad + j * (256 + pad) + (256 - n) // 2))
+                x += n + pad
+    sheet.convert("RGB").save(path, optimize=True)
 
 
 def main():
@@ -271,22 +231,10 @@ def main():
     master = render(1024)
     master.save(os.path.join(HERE, "app.png"))
     render(64).save(os.path.join(HERE, "app_small.png"))
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    imgs = {s: render(s) for s in sizes}
-    imgs[256].save(os.path.join(HERE, "app.ico"), sizes=[(s, s) for s in sizes], append_images=[imgs[s] for s in sizes if s != 256])
-
-    # preview sheet: every size on light and dark backgrounds
-    pad = 24
-    w = sum(sizes) + pad * (len(sizes) + 1)
-    h = (256 + pad * 2) * 2
-    sheet = Image.new("RGBA", (w, h), (255, 255, 255, 255))
-    ImageDraw.Draw(sheet).rectangle([0, h // 2, w, h], fill=(32, 33, 38, 255))
-    for row, y0 in enumerate([pad, h // 2 + pad]):
-        x = pad
-        for s in sizes:
-            sheet.alpha_composite(imgs[s], (x, y0 + (256 - s) // 2))
-            x += s + pad
-    sheet.save(os.path.join(HERE, "preview.png"))
+    save_ico(os.path.join(HERE, "app.ico"), render)
+    print(f"desktop icons {desktop_icons(os.path.join(HERE, '..', 'src-tauri', 'icons'))}")
+    preview([render], os.path.join(HERE, "preview.png"))
+    preview([lambda n, k=k: file_icon(n, k) for k in FILE_KINDS], os.path.join(HERE, "preview_files.png"))
 
     public = os.path.join(HERE, "..", "public")
     os.makedirs(public, exist_ok=True)
