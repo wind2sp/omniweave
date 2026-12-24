@@ -2,13 +2,13 @@
   "_help": "홈페이지 설정. 수정 후 이 파일만 다시 올리면 됩니다. 자세한 설명은 README.txt [config.json] 참고.",
   "siteUrl": "",
   "copyright": "© 2026 NINEROW partners Co., Ltd. and Omniweave contributors · wind2sp@9rowpar.com",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "released": true,
   "releaseDate": "2026-12-24",
   "notes": [
-    "PDF에 추가한 이미지가 파일에 적힌 해상도에 맞춰 원래 크기로 들어감",
-    "크기를 바꿀 때 가로세로 비율을 유지하는 사슬 버튼(속성 칸·캔버스 크기·이미지 크기)",
-    "휴대폰에서 글을 쓰다가 바로 '저장'을 눌러도 저장 창이 가려지지 않음"
+    "앱 아이콘을 크림색 바탕의 펠트 고리로 새로 그림",
+    "탐색기에서 문서·표·슬라이드·PDF·이미지·벡터·도면마다 다른 파일 아이콘",
+    "업데이트한 뒤에도 탐색기와 바로가기에 예전 아이콘이 남던 문제 고침"
   ],
   "repoPublic": true,
   "repoUrl": "https://github.com/wind2sp/omniweave",
