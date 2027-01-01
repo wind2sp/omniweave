@@ -2,13 +2,13 @@
   "_help": "홈페이지 설정. 수정 후 이 파일만 다시 올리면 됩니다. 자세한 설명은 README.txt [config.json] 참고.",
   "siteUrl": "",
   "copyright": "© 2026 NINEROW partners Co., Ltd. and Omniweave contributors · wind2sp@9rowpar.com",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "released": true,
-  "releaseDate": "2026-12-24",
+  "releaseDate": "2027-01-01",
   "notes": [
-    "앱 아이콘을 크림색 바탕의 펠트 고리로 새로 그림",
-    "탐색기에서 문서·표·슬라이드·PDF·이미지·벡터·도면마다 다른 파일 아이콘",
-    "업데이트한 뒤에도 탐색기와 바로가기에 예전 아이콘이 남던 문제 고침"
+    "일러스트레이터(.ai) 파일의 모든 대지를 한 화면에, 파일에 든 글꼴과 이미지로 표시",
+    "개체를 옮기거나 크기를 바꿔 저장해도 일러스트레이터의 레이어와 글 유지",
+    "대지와 슬라이드 밖에 있는 개체도 보고 편집"
   ],
   "repoPublic": true,
   "repoUrl": "https://github.com/wind2sp/omniweave",
