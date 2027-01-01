@@ -1,7 +1,7 @@
 // 2027-01-01: an .ai opens as in Illustrator — its artboards at their places (Illustrator 30 writes the array in another
 // order), the pictures as Illustrator's native data has them (the PDF part can lack one or have it elsewhere), colours
 // as the page shows them, its own fonts (CFF programs too), text boxes side by side kept apart.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, PDFName, PDFRawStream, PDFString, cmyk, type PDFDict } from "pdf-lib";
@@ -144,11 +144,14 @@ describe("CMYK colours", () => {
   });
 });
 
+// (needs the private sample files: skipped where the source tree has none, as the public one)
+const AI_SAMPLES = join(__dirname, "../../qa/interop/adobe-made");
+
 describe("the fonts of an .ai", () => {
-  it("CFF programs become fonts a browser can load, each character at the PDF's glyph", async () => {
+  it.skipIf(!existsSync(AI_SAMPLES))("CFF programs become fonts a browser can load, each character at the PDF's glyph", async () => {
     let n = 0;
     for (const f of ["ai_text_only.ai", "ai_layers.ai"]) {
-      const doc = await openSurgeonDoc(new Uint8Array(readFileSync(join(__dirname, "../../qa/interop/adobe-made", f))));
+      const doc = await openSurgeonDoc(new Uint8Array(readFileSync(join(AI_SAMPLES, f))));
       const m = modelPage(doc, 0, { prefix: "t", vectors: false });
       for (const font of new Set(m.analysis.items.flatMap((x) => (x.kind === "text" && x.font.program?.cff ? [x.font] : [])))) {
         const map = font.program!.uniToGid();
