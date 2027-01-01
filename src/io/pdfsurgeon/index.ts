@@ -18,7 +18,9 @@ import { applyEdits, type PageEditInput, type SaveOptions, type SaveReport } fro
 export { openSurgeonDoc, NeedPasswordError, type SurgeonDoc } from "./document";
 export { PasswordError, UnsupportedSecurityError, decryptPdf, type EncryptionInfo } from "./decrypt";
 export { aiNoPdfContentMsg, aiSaveNote, aiXmpThumbnail, isAiWithoutPdfContent, isIllustratorPdf } from "./ai";
-export { isSurgeonId, modelPage, textId, vectorId, type ElevateOptions, type PageModel } from "./elevate";
+export { isSurgeonId, modelPage, pictureId, textId, vectorId, type ElevateOptions, type PageModel } from "./elevate";
+export { pictureSig } from "./write";
+export type { AiPagePictures } from "./aiPictures";
 export type { PageEditInput, SaveOptions, SaveReport } from "./write";
 export { addAnnots, annotRect, type AnnotReport, type PdfAnnot, type PdfAnnotKind } from "./annots";
 export { fillForm, formFields, type FillReport, type FormField, type FormFieldKind, type FormValue, type FormWidget } from "./forms";
@@ -27,9 +29,15 @@ export { fillForm, formFields, type FillReport, type FormField, type FormFieldKi
  * Version of the elevation rules. Node ids are only meaningful for the rules that produced them,
  * so the marker records it and saving refuses to apply edits made under different rules.
  */
-export const ENGINE_VERSION = 2; // 2 (2026-11-13): vector paths under a gradient / image / kept path stay in the background (ids shift)
+export const ENGINE_VERSION = 3; // 2 (2026-11-13): vector paths under a gradient / image / kept path stay in the background (ids shift)
+// 3 (2027-01-01): Illustrator text boxes side by side are lines of their own (ElevateOptions.splitFrames), CMYK colours as the page shows them; pages
+// elevated under 2 are still saved, read with the joined lines they were made with
+/** Can a page elevated under rules `v` be saved by this version? */
+export const canSaveRules = (v: number) => v === 2 || v === ENGINE_VERSION;
 /** Marker cover stored on a PdfNode once its page was elevated by PDF Surgeon (zero size: draws nothing). */
 export const SURGEON_MARK = { x: ENGINE_VERSION, y: 0, w: 0, h: 0, color: "transparent" } as const;
+/** The marker of a page whose pictures are objects too (aiPictures.ts): the background is drawn without the PDF's. */
+export const PICTURES_MARK = { ...SURGEON_MARK, y: 1 } as const;
 export const isSurgeonMark = (c: { x: number; y: number; w: number; h: number; color: string }) => c.w === 0 && c.h === 0 && c.color === SURGEON_MARK.color;
 
 /** A private copy of the document for one save (saving mutates pdf-lib's object graph). */
@@ -73,15 +81,18 @@ export async function saveSurgical(doc: SurgeonDoc, inputs: PageEditInput[], opt
     const touched = inputs.some((i) => i.elevated || i.nodes.some((n) => n.type !== "PDF"));
     if (touched) throw new Error(t("engine.pdf.noModify"));
   }
-  return applyEdits(await forkDoc(doc), inputs, opts);
+  const r = await applyEdits(await forkDoc(doc), inputs, opts);
+  // the file is written anyway: its pages get the pictures Illustrator shows and the PDF part was missing
+  if (r.report.changed && r.report.picturesPending) return applyEdits(await forkDoc(doc), inputs.map((i) => (i.pictures ? { ...i, pictures: { ...i.pictures, write: true } } : i)), opts);
+  return r;
 }
 
 /**
  * The page with every elevated operation removed — the background the editor shows under the
  * elevated nodes (no cover rectangles, so nothing shows through or looks patched).
  */
-export async function strippedForView(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptions): Promise<Uint8Array> {
-  const { bytes, report } = await applyEdits(await forkDoc(doc), [{ pageIndex, nodes: [], elevated: true }], { ...opts, fallbackFont: undefined });
+export async function strippedForView(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptions & { pictures?: boolean }): Promise<Uint8Array> {
+  const { bytes, report } = await applyEdits(await forkDoc(doc), [{ pageIndex, nodes: [], elevated: true, ...(opts.pictures ? { pictures: { refs: {}, view: true } } : {}) }], { ...opts, fallbackFont: undefined, forView: true });
   return report.changed ? bytes : doc.plain;
 }
 

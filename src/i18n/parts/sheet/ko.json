@@ -3,6 +3,7 @@
   "sheet.formulaBar": "수식 입력줄",
   "sheet.insertFunction": "함수 삽입",
   "sheet.addSheet": "새 시트",
+  "sheet.status.pos": "시트 {n}/{total}",
   "sheet.tabs": "시트 탭",
   "sheet.renameTip": "두 번 누르면 이름 바꾸기",
   "sheet.badName": "시트 이름은 31자까지이고 : \\ / ? * [ ] 를 쓸 수 없습니다",

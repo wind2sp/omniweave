@@ -83,7 +83,9 @@ export function DocStatusBar() {
   const slider = Math.round(((Math.log2(Math.max(0.1, Math.min(5, zoom))) - LO) / (HI - LO)) * 1000);
   return (
     <footer className="statusbar doc-status">
-      {page?.nodes.some((x) => x.type === "PDF") ? (
+      {page?.sheet ? (
+        <span className="sb-item">{t("sheet.status.pos", { n: Math.max(1, n), total: pages.length })}</span>
+      ) : page?.nodes.some((x) => x.type === "PDF") ? (
         // a PDF: the page number can be typed to go there (Acrobat's page box)
         <PageBox n={Math.max(1, n)} ids={pages.map((p) => p.id)} />
       ) : (
@@ -91,12 +93,17 @@ export function DocStatusBar() {
           {t("docmode.status.page", { n: Math.max(1, n), m: pages.length })}
         </button>
       )}
-      <span className="sb-div" />
-      <button type="button" className="sb-item sb-btn" data-tip={t("docmode.status.countTip")} onClick={() => useUI.getState().set({ shellDialog: "wordCount" })}>
-        {t("docmode.status.words", { n: st.words.toLocaleString() })}
-        {cjk && <span className="sb-sub">{t("docmode.status.chars", { n: st.charsNoSpaces.toLocaleString() })}</span>}
-      </button>
-      {textLang && (
+      {/* (a worksheet: Excel's bar has no word count, language or ruler) */}
+      {!page?.sheet && (
+        <>
+          <span className="sb-div" />
+          <button type="button" className="sb-item sb-btn" data-tip={t("docmode.status.countTip")} onClick={() => useUI.getState().set({ shellDialog: "wordCount" })}>
+            {t("docmode.status.words", { n: st.words.toLocaleString() })}
+            {cjk && <span className="sb-sub">{t("docmode.status.chars", { n: st.charsNoSpaces.toLocaleString() })}</span>}
+          </button>
+        </>
+      )}
+      {textLang && !page?.sheet && (
         <>
           <span className="sb-div" />
           <span className="sb-item" data-tip={t("docmode.status.langTip")}>
@@ -112,12 +119,12 @@ export function DocStatusBar() {
         {dirty && journalAt && <small>· {t("shell.autoRecovery", { ago: ago(journalAt, now) })}</small>}
       </span>
       <span className="sb-div" />
-      <button type="button" className={cx("sb-tog", rulers && "on")} data-tip={t("cmd.view.rulers")} data-kbd="Ctrl+R" onClick={toggleRulers}>
+      {!page?.sheet && <><button type="button" className={cx("sb-tog", rulers && "on")} data-tip={t("cmd.view.rulers")} data-kbd="Ctrl+R" onClick={toggleRulers}>
         <Icon name="ruler" size={13} />
       </button>
       <IconBtn icon="zoomPage" size="sm" tip={t("docmode.onePage")} onClick={() => docZoom("page")} />
       <IconBtn icon="zoomWidth" size="sm" tip={t("docmode.pageWidth")} onClick={() => docZoom("width")} />
-      <span className="sb-div" />
+      <span className="sb-div" /></>}
       <div className="zoom-ctl doc-zoom">
         <IconBtn icon="minus" size="sm" tip={t("cmd.view.zoomOut")} kbd="Ctrl+-" onClick={() => zoomStep(-1)} />
         <input

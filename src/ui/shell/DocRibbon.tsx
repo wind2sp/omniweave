@@ -4,6 +4,7 @@
 // that already exists (ui/commands.ts, the text target of Ribbon.tsx); what has no engine yet is shown disabled
 // ("coming"), so the layout people know from Word / 한글 is complete without pretending.
 
+import { fontLabel } from "../../core/fontLabels";
 import type { ReactNode } from "react";
 import { useViewModes } from "../viewModes";
 import { findPage, useStore } from "../../core/store";
@@ -124,7 +125,7 @@ export function HomePanel({ slide }: { slide?: ReactNode } = {}) {
   const on = !!tg;
   const f = tg?.fmt ?? {};
   const p = tg?.para ?? {};
-  const fontOpts = (f.fontFamily && !FONTS.includes(f.fontFamily) ? [f.fontFamily, ...FONTS] : FONTS).map((x) => ({ value: x, label: x }));
+  const fontOpts = (f.fontFamily && !FONTS.includes(f.fontFamily) ? [f.fontFamily, ...FONTS] : FONTS).map((x) => ({ value: x, label: fontLabel(x) }));
   const editing = !!useStore.getState().editingTextId;
   return (
     // pressing a ribbon button must not take the focus (and the text selection) from the text being edited

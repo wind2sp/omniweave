@@ -160,7 +160,7 @@ function settle(fresh: boolean) {
 }
 
 export const currentEditMode = (): EditMode => editModeOf(useStore.getState().mode, currentPage());
-export const currentProfile = (): EditProfile => (cadScreenNow() ? CAD_PROFILE : PROFILES[currentEditMode()]);
+export const currentProfile = (): EditProfile => (cadScreenNow() ? CAD_PROFILE : artworkNow() ? ART_PROFILE : PROFILES[currentEditMode()]);
 
 // ───────── the drawing screen (docs/design/CAD_SCREEN.md) ─────────
 // A DXF / DWG page in the design edit mode is a drawing: AutoCAD's screen (command line, object snaps, model space)
@@ -194,6 +194,23 @@ export function useCadScreenNow(): boolean {
 /** The design profile on a drawing: letters go to the command line, no slide show or animations. */
 export const CAD_PROFILE: EditProfile = { ...PROFILES.DESIGN, toolKeys: false, keys: {}, slideshow: false, animations: false, masters: false };
 
+const ART_FORMATS = new Set(["ai", "eps", "svg"]);
+/**
+ * Is the current page an artboard: a design page, new or of an opened artwork file (Illustrator, EPS, SVG), in the
+ * design mode? Then the screen is Illustrator's: artboards and layers, no slide masters, slide show or animations.
+ * (A slide or a document page looked at in the design mode keeps its own words; a drawing has CAD_PROFILE.)
+ */
+export const isArtwork = (mode: Mode, doc: { pages: readonly Page[] }, pageId: string): boolean => {
+  const page = doc.pages.find((p) => p.id === pageId);
+  return !!page && !page.sheet && !page.source?.cad && editModeOf(mode, page) === "DESIGN" && (page.kind === "DESIGN" || page.kind === "PDF") && (page.kind === "DESIGN" || doc.pages.some((p) => ART_FORMATS.has(p.source?.format?.toLowerCase() ?? "")));
+};
+const artworkNow = () => {
+  const s = useStore.getState();
+  return isArtwork(s.mode, s.doc, s.pageId);
+};
+export const useArtwork = () => useStore((s) => isArtwork(s.mode, s.doc, s.pageId));
+export const ART_PROFILE: EditProfile = { ...PROFILES.DESIGN, slideshow: false, animations: false, masters: false };
+
 /** The current page's edit mode, re-rendering when it changes. */
 export function useEditMode(): EditMode {
   // a drawing's edit mode also depends on the drawing screen being on (fixedFormatOf): re-render when it is turned off
@@ -202,7 +219,8 @@ export function useEditMode(): EditMode {
 }
 export function useProfile(): EditProfile {
   const m = useEditMode();
-  return useCadScreenNow() ? CAD_PROFILE : PROFILES[m];
+  const art = useArtwork();
+  return useCadScreenNow() ? CAD_PROFILE : art ? ART_PROFILE : PROFILES[m];
 }
 export const useDocMode = () => useEditMode() === "DOCUMENT";
 
@@ -213,14 +231,15 @@ export const docLengthUnit = (lang: Lang = useLang.getState().lang): Unit => (la
 /** Ruler of a document page: centimetres with millimetre ticks (inches in English), counted from the margin. */
 export const docRulerUnit = (lang: Lang = useLang.getState().lang): Unit => (lang === "en" ? "in" : "cm");
 
-/** Length unit of a page (ruler "auto"): document mm / in, print-size design mm, everything else px. */
+/** Length unit of a page (ruler "auto"): document mm / in, slide cm / in, print-size design mm, everything else px. */
 export function editUnit(page: Page | undefined): Unit {
   if (!page) return "px";
   const m = editModeOf(useStore.getState().mode, page);
   if (m === "DOCUMENT") return docLengthUnit();
   // a drawing page (DXF / DWG) measures in paper millimetres, inches for imperial drawings
   if (page.source?.cad) return page.source.cad.insunits === 1 || page.source.cad.insunits === 2 ? "in" : "mm";
-  if (m === "DESIGN" && paperOf(page.width, page.height) !== "custom") return "mm";
+  if (m === "SLIDE") return docRulerUnit(); // PowerPoint: cm (in)
+  if (m === "DESIGN" && (paperOf(page.width, page.height) !== "custom" || ["ai", "eps"].includes(page.source?.format?.toLowerCase() ?? ""))) return "mm";
   return "px";
 }
 

@@ -17,7 +17,9 @@ interface Entry {
 const cache = new WeakMap<Page, Entry>();
 
 type Job = { page: Page; width: number; done: (src: Src) => void };
-const queue = new Map<string, Job>();
+/** waiting jobs, one per thumbnail on screen (by its `done`): a late picture of a page as it was before an edit must not
+ *  take the place of the page as it is now */
+const queue = new Map<Job["done"], Job>();
 let scheduled = false;
 
 const idle: (cb: () => void) => void =
@@ -34,8 +36,8 @@ function pump() {
     idle(() => {
       scheduled = false;
       const t0 = performance.now();
-      for (const [id, job] of queue) {
-        queue.delete(id);
+      for (const [key, job] of queue) {
+        queue.delete(key);
         renderNow(job);
         if (performance.now() - t0 > 12) break; // stay within one idle slice
       }
@@ -73,7 +75,7 @@ function renderNow({ page, width, done }: Job) {
 }
 
 function request(page: Page, width: number, done: (src: Src) => void) {
-  queue.set(page.id, { page, width, done });
+  queue.set(done, { page, width, done });
   pump();
 }
 

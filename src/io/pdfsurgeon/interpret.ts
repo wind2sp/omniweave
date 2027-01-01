@@ -7,6 +7,7 @@ import { PDFArray, PDFDict, PDFName, PDFRef, PDFStream, type PDFObject } from "p
 import { dget, dictOf, look, nameOf, numArray, numOf, refKey, streamBytes, textOf, type SurgeonDoc } from "./document";
 import { loadFont, type FontInfo } from "./fonts";
 import { I, mul, toM, translate, type M } from "./matrix";
+import { cmykToRgb } from "./cmyk";
 import { t } from "../../i18n";
 import { PdfName, PdfStr, parseOps, serialize, type Op, type PdfVal } from "./syntax";
 
@@ -106,6 +107,9 @@ export interface ImageDraw {
   op: number;
   base: M;
   name: string;
+  /** pixel size (0 for a shading) */
+  w: number;
+  h: number;
   layer: string | null;
   hidden: boolean;
 }
@@ -142,12 +146,15 @@ const BLACK_S: ColorState = { replay: "0 G", hex: "#000000", pattern: false };
 
 const hex2 = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, "0");
 export const rgbHex = (r: number, g: number, b: number) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
-const cmyk = (c: number, m: number, y: number, k: number) => rgbHex((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k));
+const cmyk = (c: number, m: number, y: number, k: number) => (plainCmyk ? rgbHex((1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)) : rgbHex(...cmykToRgb(c, m, y, k)));
+/** pages elevated under rules 2 hold colours of the plain conversion: read the same way to tell what was changed */
+let plainCmyk = false;
 
 const MAX_DEPTH = 12;
 const MAX_OPS = 2_000_000;
 
-export function analyzePage(doc: SurgeonDoc, pageMatrix: M, pageResources: PDFDict | undefined, content: Uint8Array, hiddenOcgs: Set<string>): PageAnalysis {
+export function analyzePage(doc: SurgeonDoc, pageMatrix: M, pageResources: PDFDict | undefined, content: Uint8Array, hiddenOcgs: Set<string>, oldCmyk = false): PageAnalysis {
+  plainCmyk = oldCmyk;
   const a: PageAnalysis = { units: new Map(), items: [], notes: [] };
   const page = makeUnit(a, "page", content, pageResources, null);
   if (page) page.space = pageMatrix;
@@ -531,7 +538,7 @@ function run(doc: SurgeonDoc, a: PageAnalysis, unit: StreamUnit, st0: GState, ma
       case "sh": {
         // a gradient painted over the current clip: kept in the page background, which elevation must not cover
         const name = args[0] instanceof PdfName ? args[0].name : "";
-        a.items.push({ kind: "image", unit: unit.key, op: i, base: st.ctm, name: "sh:" + name, layer: layerNow(), hidden: hiddenNow() });
+        a.items.push({ kind: "image", unit: unit.key, op: i, base: st.ctm, name: "sh:" + name, w: 0, h: 0, layer: layerNow(), hidden: hiddenNow() });
         break;
       }
       case "Do": {
@@ -540,7 +547,7 @@ function run(doc: SurgeonDoc, a: PageAnalysis, unit: StreamUnit, st0: GState, ma
         const xo = look(doc.ctx, ref);
         if (!(xo instanceof PDFStream)) break;
         const sub = nameOf(dget(doc.ctx, xo.dict, "Subtype"));
-        if (sub === "Image") a.items.push({ kind: "image", unit: unit.key, op: i, base: st.ctm, name, layer: layerNow(), hidden: hiddenNow() });
+        if (sub === "Image") a.items.push({ kind: "image", unit: unit.key, op: i, base: st.ctm, name, w: numOf(dget(doc.ctx, xo.dict, "Width")) ?? 0, h: numOf(dget(doc.ctx, xo.dict, "Height")) ?? 0, layer: layerNow(), hidden: hiddenNow() });
         else if (sub === "Form") drawForm(doc, a, st, ref, xo, marked, hidden, active, depth);
         break;
       }

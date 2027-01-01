@@ -15,6 +15,7 @@ describe("embedded font for the editing view", () => {
     const m: any = modelPage(doc, 0, { prefix: "t", vectors: false } as any);
     const fonts = [...new Set(m.analysis.items.filter((x: any) => x.kind === "text" && x.font.program).map((x: any) => x.font))] as any[];
     expect(fonts.length).toBeGreaterThan(0);
+    const korean: boolean[] = [];
     for (const f of fonts) {
       const map: Map<number, number> = f.program.uniToGid();
       expect(map.size).toBeGreaterThan(5);
@@ -27,9 +28,10 @@ describe("embedded font for the editing view", () => {
         expect(font.glyphForCodePoint(cp).id).toBe(gid);
         if (++n > 200) break;
       }
-      // the Korean text of the page is in it
-      expect([...map.keys()].some((cp) => cp >= 0xac00 && cp <= 0xd7a3)).toBe(true);
+      korean.push([...map.keys()].some((cp) => cp >= 0xac00 && cp <= 0xd7a3));
     }
+    // the Korean text of the page is in one of them (simple Latin TrueType subsets are read too)
+    expect(korean).toContain(true);
   });
 
   it("refuses what it cannot rebuild", () => {

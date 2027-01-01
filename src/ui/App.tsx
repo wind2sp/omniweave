@@ -4,7 +4,7 @@ import { ExportLossDialog } from "./shell/ExportLossDialog";
 import { ImageExportDialog } from "./shell/ImageExportDialog";
 import { useHistory } from "../core/history";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../core/store";
 import type { OmwDocument } from "../core/types";
 import { endRun, journalClear, journalList, journalPeek, journalRestore, journalSave, otherPagesOpenOnce, startRunOnce } from "../io/journal";
@@ -12,7 +12,7 @@ import { activeSessionId, claimTab, isPristineActive, newSession } from "../core
 import { anyDirty, confirmAllSaved } from "./tabs";
 import { TabDialogs } from "./shell/TabDialogs";
 import { isTauri } from "../io/platform";
-import { fitCurrent, viewIsFitted, isDocProtected, openAndRemember, openDemoIfRequested, openWithProgress, openStartupFile } from "./actions";
+import { fitCurrent, refit, viewIsFitted, isDocProtected, openAndRemember, openDemoIfRequested, openWithProgress, openStartupFile } from "./actions";
 import { dropClaimed, droppedFiles } from "./fileDrop";
 import { CanvasView } from "./CanvasView";
 import { NotesPane, SlideSorter } from "./shell/SlideMode";
@@ -310,6 +310,14 @@ export function App({ phone }: { phone?: PhoneDeskMode } = {}) {
     };
   }, []);
 
+  // a worksheet has no side panes until one is asked for (Excel); the other pages get theirs back
+  useLayoutEffect(() => {
+    const u = useUI.getState();
+    if (sheetPage) {
+      if (u.rightBefore === null) u.set({ rightBefore: u.rightOpen, rightOpen: false });
+    } else if (u.rightBefore !== null) u.set({ rightOpen: u.rightBefore, rightBefore: null });
+  }, [sheetPage]);
+
   // keep the page fitted when docks open/close — only a fitted view: a view zoomed by hand stays where it is
   // (CAD: Ctrl+1 opening the properties after a zoom window jumped back to the whole sheet)
   const prevDocks = useRef(`${ui.leftOpen}${ui.rightOpen}`);
@@ -317,7 +325,7 @@ export function App({ phone }: { phone?: PhoneDeskMode } = {}) {
     const key = `${ui.leftOpen}${ui.rightOpen}`;
     if (key !== prevDocks.current) {
       prevDocks.current = key;
-      requestAnimationFrame(() => viewIsFitted() && fitCurrent());
+      requestAnimationFrame(() => viewIsFitted() && refit());
     }
   }, [ui.leftOpen, ui.rightOpen]);
 
@@ -357,7 +365,7 @@ export function App({ phone }: { phone?: PhoneDeskMode } = {}) {
       {!reading && <Ribbon />}
       <main className="workspace">
         {!reading && <ToolBox />}
-        {reading ? null : ui.leftOpen ? (
+        {reading || sheetPage ? null : ui.leftOpen ? (
           <>
             <LeftDock />
             <Splitter side="left" />

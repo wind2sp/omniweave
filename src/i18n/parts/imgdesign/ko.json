@@ -261,6 +261,7 @@
   "design.screens.done": "파일 {n}개를 내보냈습니다",
   "cmd.view.fitAllBoards": "모든 대지 보기",
   "ribbon.tool.artboard": "대지 도구",
+  "design.board.panel": "대지",
   "design.board.name": "대지 {n}",
   "design.board.width": "대지 폭",
   "design.board.height": "대지 높이",

@@ -13,11 +13,14 @@
 //     a story in the default styles has none in its /0, only the view's) and a cached layout (/1 /2 — dropped on
 //     edit; Illustrator lays the story out again when it opens the file).
 //
-// Supported here: replacing text inside a story (point, area and path text), and changing a path's fill colour,
-// stroke colour or stroke width. Anything else (moved or reshaped objects, deleted or added objects, style changes
-// of text, compound paths, gradient fills…) is reported as not mirrorable, and the caller falls back to removing
+// Supported here: replacing text inside a story (point, area and path text), changing a path's fill colour, stroke
+// colour or stroke width, and (aiArrange.ts) moving, resizing, turning and deleting paths, pictures and text objects.
+// Anything else (reshaped or added objects, style changes of text, gradient fills…) is reported as not mirrorable, and the caller falls back to removing
 // the private data (with a notice). Written back as one zstd frame (zstd.ts's LZ encoder).
 
+import { rgbToCmyk } from "./cmyk";
+import { arrangeArt, type ArrangeInput, type FrameMatrixEdit } from "./aiArrange";
+import { mul } from "./matrix";
 import { PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef } from "pdf-lib";
 import { Unzlib } from "fflate";
 import { dictOf, look, pageDict, type SurgeonDoc } from "./document";
@@ -51,6 +54,10 @@ export interface AiMirror {
   styles: AiStyleEdit[];
   /** every painted path of the edited pages (PDF user space) — used to find the page → native offset */
   pagePaths: Map<number, [number, number][][]>;
+  /** objects moved, resized, turned or deleted */
+  moves?: ArrangeInput["moves"];
+  lines?: ArrangeInput["lines"];
+  pages?: ArrangeInput["pages"];
 }
 
 export type MirrorResult = { ok: true } | { ok: false; reason: string };
@@ -90,7 +97,7 @@ function privateRef(doc: SurgeonDoc): { ref: PDFRef; dict: PDFDict } | null {
   return found && dict ? { ref: found, dict } : null;
 }
 
-function readPrivate(doc: SurgeonDoc): Private | null {
+function readPrivate(doc: SurgeonDoc, stopAt = Infinity): Private | null {
   const p = privateRef(doc);
   if (!p) return null;
   const keys = p.dict
@@ -109,8 +116,8 @@ function readPrivate(doc: SurgeonDoc): Private | null {
   let o = 0;
   for (const b of parts) (all.set(b, o), (o += b.length));
   const head = latin1(all.subarray(0, 24));
-  if (head.startsWith(ZSTD_HEAD)) return { ...p, keys, head: "zstd", data: zstdDecompress(all.subarray(ZSTD_HEAD.length)) };
-  if (head.startsWith(ZLIB_HEAD)) return { ...p, keys, head: "zlib", data: inflateCapped(all.subarray(ZLIB_HEAD.length), ZSTD_MAX_OUTPUT) };
+  if (head.startsWith(ZSTD_HEAD)) return { ...p, keys, head: "zstd", data: zstdDecompress(all.subarray(ZSTD_HEAD.length), ZSTD_MAX_OUTPUT, stopAt) };
+  if (head.startsWith(ZLIB_HEAD)) return { ...p, keys, head: "zlib", data: inflateCapped(all.subarray(ZLIB_HEAD.length), ZSTD_MAX_OUTPUT, stopAt) };
   return { ...p, keys, head: "raw", data: all };
 }
 
@@ -118,7 +125,7 @@ function readPrivate(doc: SurgeonDoc): Private | null {
  * zlib data inflated with a ceiling on the output: a few KB of hostile input can claim gigabytes (the private data,
  * a /ForeignObject's PDF); past `max` bytes it throws instead of allocating.
  */
-export function inflateCapped(src: Uint8Array, max: number): Uint8Array {
+export function inflateCapped(src: Uint8Array, max: number, stopAt = Infinity): Uint8Array {
   const parts: Uint8Array[] = [];
   let total = 0;
   const z = new Unzlib((chunk) => {
@@ -128,7 +135,10 @@ export function inflateCapped(src: Uint8Array, max: number): Uint8Array {
   });
   // fed in small pieces: fflate hands over what one push produced, so a piece bounds the output held at once
   const STEP = 16384;
-  for (let i = 0; i < src.length; i += STEP) z.push(src.subarray(i, i + STEP), i + STEP >= src.length);
+  for (let i = 0; i < src.length; i += STEP) {
+    z.push(src.subarray(i, i + STEP), i + STEP >= src.length);
+    if (total >= stopAt) break; // only the beginning is wanted
+  }
   if (!src.length) z.push(src, true);
   const out = new Uint8Array(total);
   let o = 0;
@@ -140,6 +150,12 @@ export function inflateCapped(src: Uint8Array, max: number): Uint8Array {
 export function aiNativeText(doc: SurgeonDoc): string | null {
   const p = readPrivate(doc);
   return p ? latin1(p.data) : null;
+}
+
+/** The beginning (about `bytes`) of the native document: its header and setup, without unpacking the art. */
+export function aiNativeHead(doc: SurgeonDoc, bytes: number): string | null {
+  const p = readPrivate(doc, bytes);
+  return p ? latin1(p.data.subarray(0, bytes)) : null;
 }
 
 // ───────── ASCII85 ─────────
@@ -431,9 +447,45 @@ function editRuns(lens: number[], pos: number, del: number, ins: number, atStart
 const foldSpaces = (s: string) => s.replace(/[\t   ]/g, " ");
 
 /** @internal exported for tests */
-export function editTextDocument(native: string, edits: AiTextEdit[]): { native: string } | { reason: string } {
-  const key = "/AI11TextDocument : /ASCII85Decode ,";
-  const a = native.indexOf(key);
+/**
+ * A line made of several stories side by side: the part of it that is one whole story and holds all of the change
+ * (every other part must be a whole story too, and the change must not reach into a neighbour or the gap between).
+ */
+export function storyPart(from: string, to: string, texts: string[]): { from: string; to: string } | null {
+  const F = foldSpaces(from);
+  const whole = new Set(texts.map((t) => foldSpaces(t).trim()).filter(Boolean));
+  let pre = 0;
+  while (pre < from.length && pre < to.length && from[pre] === to[pre]) pre++;
+  let suf = 0;
+  while (suf < from.length - pre && suf < to.length - pre && from[from.length - 1 - suf] === to[to.length - 1 - suf]) suf++;
+  // the line cut into whole stories, only blanks between them
+  const cut = (at: number): [number, number][] | null => {
+    while (F[at] === " ") at++;
+    if (at >= F.length) return [];
+    for (const w of [...whole].sort((a, b) => b.length - a.length)) {
+      if (!F.startsWith(w, at)) continue;
+      const rest = cut(at + w.length);
+      if (rest) return [[at, at + w.length], ...rest];
+    }
+    return null;
+  };
+  const parts = cut(0);
+  if (!parts || parts.length < 2) return null;
+  const hit = parts.filter(([a, b]) => a <= pre && b >= from.length - suf);
+  if (hit.length !== 1) return null;
+  const [a, b] = hit[0];
+  const next = to.slice(a, to.length - (from.length - b));
+  return next.trim() ? { from: from.slice(a, b), to: next } : null;
+}
+
+interface TextBlock {
+  td: string;
+  root: PNode;
+  /** the native document with other text in the block */
+  write(td: string): string;
+}
+function textBlock(native: string, key: string): TextBlock | { reason: string } {
+  const a = native.indexOf(key + " : /ASCII85Decode ,");
   if (a < 0) return { reason: "no text document" };
   const ls = native.indexOf("\n", a) + 1;
   let p = ls;
@@ -452,11 +504,52 @@ export function editTextDocument(native: string, edits: AiTextEdit[]): { native:
   } catch {
     return { reason: "text document not understood" };
   }
+  return { td, root, write: (out) => native.slice(0, ls) + a85Lines(bytesOf(out), width).join(eol) + eol + native.slice(p) };
+}
+
+/** Moved text objects: the matrix of their frames (root /0 /8 /0 [f] /0 /2 /2, canvas space). */
+export function moveFrames(native: string, frames: FrameMatrixEdit[]): { native: string } | { reason: string } {
+  for (const free of [true, false]) {
+    const mine = frames.filter((f) => f.free === free);
+    if (!mine.length) continue;
+    const b = textBlock(native, free ? "/AI11UndoFreeTextDocument" : "/AI11TextDocument");
+    if ("reason" in b) return b;
+    const list = get(get(get(b.root, "0"), "8"), "0");
+    const splices: { s: number; e: number; text: string }[] = [];
+    const stories = storiesOf(b.td, b.root), index = get(get(b.root, "1"), "1");
+    for (const f of mine) {
+      if (!f.d) {
+        const at = index?.t === "a" ? index.items[f.story] : undefined;
+        const st = stories.find((x) => x.node === at);
+        if (!st || !st.runs.length) return { reason: "story not understood" };
+        splices.push({ s: st.textNode.s, e: st.textNode.e, text: utf16String("\r") });
+        for (const r of st.runs) r.lens.forEach((l, k) => splices.push(k ? { s: l.item.s, e: l.item.e, text: "" } : { s: l.node.s, e: l.node.e, text: "1" }));
+        if (st.cache?.t === "a") splices.push({ s: st.cache.s, e: st.cache.e, text: "[ ]" });
+        continue;
+      }
+      const m = list?.t === "a" ? get(get(get(list.items[f.frame], "0"), "2"), "2") : undefined;
+      const v = m?.t === "a" ? m.items.map((x) => (x.t === "o" ? +x.v : NaN)) : [];
+      if (!m || v.length !== 6 || v.some((x) => !Number.isFinite(x))) return { reason: "text frame not understood" };
+      const real = (x: number) => (Number.isInteger(+x.toFixed(6)) ? x.toFixed(1) : String(+x.toFixed(6)));
+      splices.push({ s: m.s, e: m.e, text: `[ ${mul(v, f.d).map(real).join(" ")} ]` });
+    }
+    splices.sort((x, y) => y.s - x.s);
+    let out = b.td;
+    for (const sp of splices) out = out.slice(0, sp.s) + sp.text + out.slice(sp.e);
+    native = b.write(out);
+  }
+  return { native };
+}
+
+export function editTextDocument(native: string, edits: AiTextEdit[]): { native: string } | { reason: string } {
+  const b = textBlock(native, "/AI11TextDocument");
+  if ("reason" in b) return b;
+  const { td, root } = b;
   const stories = storiesOf(td, root);
   const state = stories.map((s) => ({ text: s.text, runs: s.runs.map((r) => r.lens.map((l) => l.v)), touched: false }));
   for (const ed of edits) {
-    const from = ed.from.replace(/\r?\n/g, "\r");
-    const to = ed.to.replace(/\r?\n/g, "\r");
+    let from = ed.from.replace(/\r?\n/g, "\r");
+    let to = ed.to.replace(/\r?\n/g, "\r");
     if (!from) return { reason: "empty line" };
     let hit = -1;
     let at = -1;
@@ -476,6 +569,11 @@ export function editTextDocument(native: string, edits: AiTextEdit[]): { native:
     // the PDF line may show a tab or a no-break space of the story as a plain space: compare with those folded (one
     // character for one, so positions stay the story's); still exactly one match or nothing is written
     if (!count) find(foldSpaces);
+    // one line on the page, several text objects in Illustrator ("M" and "010 …" side by side): the one the edit is in
+    if (!count) {
+      const part = storyPart(from, to, state.map((st) => st.text));
+      if (part) [from, to] = [part.from, part.to], find((s) => s);
+    }
     if (count !== 1) return { reason: count ? "text found more than once" : "text not found" };
     const st = state[hit];
     if (!stories[hit].runs.length) return { reason: "story runs not understood" };
@@ -506,8 +604,7 @@ export function editTextDocument(native: string, edits: AiTextEdit[]): { native:
   splices.sort((x, y) => y.s - x.s);
   let out = td;
   for (const sp of splices) out = out.slice(0, sp.s) + sp.text + out.slice(sp.e);
-  const lines = a85Lines(bytesOf(out), width);
-  return { native: native.slice(0, ls) + lines.join(eol) + eol + native.slice(p) };
+  return { native: b.write(out) };
 }
 
 // ───────── art section ─────────
@@ -631,7 +728,7 @@ const fmt = (v: number) => {
 function colourOp([r, g, b]: [number, number, number], stroke: boolean, cmyk: boolean) {
   const k = 1 - Math.max(r, g, b);
   const ink = (v: number) => (k >= 1 ? 0 : (1 - v - k) / (1 - k));
-  if (cmyk) return [ink(r), ink(g), ink(b), k].map(fmt).join(" ") + (stroke ? " K" : " k");
+  if (cmyk) return rgbToCmyk([r, g, b]).map(fmt).join(" ") + (stroke ? " K" : " k");
   return [ink(r), ink(g), ink(b), k, r, g, b].map(fmt).join(" ") + (stroke ? " XA" : " Xa");
 }
 
@@ -655,8 +752,8 @@ function samePoints(a: [number, number][], b: [number, number][], dx: number, dy
   return a.every(([x, y]) => b.some(([u, v]) => Math.abs(u - x - dx) <= tol && Math.abs(v - y - dy) <= tol));
 }
 
-function editArt(native: string, m: AiMirror): { native: string } | { reason: string } {
-  if (!m.styles.length) return { native };
+function editArt(native: string, m: AiMirror): { native: string; offsets: Map<number, [number, number]> } | { reason: string } {
+  if (!m.styles.length && !m.moves?.length) return { native, offsets: new Map() };
   const from = native.indexOf("%%EndSetup");
   const endAt = native.indexOf("%%PageTrailer", from);
   if (from < 0) return { reason: "art section not found" };
@@ -724,7 +821,7 @@ function editArt(native: string, m: AiMirror): { native: string } | { reason: st
   splices.sort((a, b) => b.s - a.s || b.e - a.e);
   let out = native;
   for (const sp of splices) out = out.slice(0, sp.s) + sp.text + out.slice(sp.e);
-  return { native: out };
+  return { native: out, offsets };
 }
 
 /**
@@ -740,14 +837,22 @@ export function mirrorIllustratorEdits(doc: SurgeonDoc, mark: (r: PDFRef) => voi
   }
   if (!priv) return { ok: false, reason: "private data not found" };
   let native = latin1(priv.data);
+  // (colours first: paths are found by where they were; the texts last: moved ones are found by what they said)
+  const art = editArt(native, m);
+  if ("reason" in art) return { ok: false, reason: art.reason };
+  native = art.native;
+  if (m.moves?.length) {
+    const r = arrangeArt(native, { moves: m.moves, lines: m.lines ?? new Map(), pages: m.pages ?? [], offsets: art.offsets });
+    if ("reason" in r) return { ok: false, reason: r.reason };
+    const f = moveFrames(r.native, r.frames);
+    if ("reason" in f) return { ok: false, reason: f.reason };
+    native = f.native;
+  }
   if (m.texts.length) {
     const r = editTextDocument(native, m.texts);
     if ("reason" in r) return { ok: false, reason: r.reason };
     native = r.native;
   }
-  const r = editArt(native, m);
-  if ("reason" in r) return { ok: false, reason: r.reason };
-  native = r.native;
   writePrivate(doc, priv, bytesOf(native));
   mark(priv.ref);
   return { ok: true };

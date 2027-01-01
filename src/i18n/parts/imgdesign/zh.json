@@ -261,6 +261,7 @@
   "design.screens.done": "已导出 {n} 个文件",
   "cmd.view.fitAllBoards": "全部适合窗口大小",
   "ribbon.tool.artboard": "画板工具",
+  "design.board.panel": "画板",
   "design.board.name": "画板 {n}",
   "design.board.width": "画板宽度",
   "design.board.height": "画板高度",

@@ -20,7 +20,7 @@ import { cadLength, cadNumber, cadOf, cadPoint } from "../cad";
 import { scaleLabel } from "../../io/formats/cad/model";
 import { t as tr, useT } from "../../i18n";
 import { FidelityBadge } from "../fidelityBadge";
-import { useCadScreenNow, useEditMode } from "../editModes";
+import { editUnit, useArtwork, useCadScreenNow, useEditMode } from "../editModes";
 import { CadStatusBar } from "../cad/lazy";
 import { DocStatusBar } from "./DocStatus";
 import { MODE_ICON, usePageKindMode } from "./ModeSwitch";
@@ -222,6 +222,7 @@ function ObjectStatusBar() {
   const journalAt = useUI((s) => s.journalAt);
   // the page's own kind as 자동 reads it (a PSD page is an image, not a "design" page); master and PDF pages say so
   const kind = usePageKindMode();
+  const art = useArtwork();
   const special = page?.kind === "MASTER" || page?.kind === "PDF";
   const devInfo = useUI((s) => s.devInfo);
   const [now, setNow] = useState(Date.now());
@@ -264,8 +265,8 @@ function ObjectStatusBar() {
       {page && !cadOf(page) && (
         // this page's kind and size — the same kind the work mode switch marks (ModeSwitch.tsx), with the same icon
         <span className="sb-item sb-num sb-kind" data-tip={t("statusbar.pageKindTip")}>
-          <Icon name={special ? KIND_META[page.kind].icon : MODE_ICON[kind]} size={13} />
-          {special ? t(`shell.pageKind.${page.kind}`, undefined, KIND_META[page.kind].label) : kind === "IMAGE" ? t("docmode.ctx.image") : t(`shell.pageKind.${kind}`)} · {page.width} × {page.height}px
+          <Icon name={special && !art ? KIND_META[page.kind].icon : MODE_ICON[kind]} size={13} />
+          {art ? `${t("design.board.panel")} · ${formatLength(page.width, editUnit(page))} × ${formatLength(page.height, editUnit(page))}` : <>{special ? t(`shell.pageKind.${page.kind}`, undefined, KIND_META[page.kind].label) : kind === "IMAGE" ? t("docmode.ctx.image") : t(`shell.pageKind.${kind}`)} · {kind === "SLIDE" ? `${formatLength(page.width, unitFor(page))} × ${formatLength(page.height, unitFor(page))}` : `${page.width} × ${page.height}px`}</>}
         </span>
       )}
       <span className="sb-div" />

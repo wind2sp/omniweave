@@ -19,7 +19,7 @@ import { isTauri } from "../../io/platform";
 /** Format icon for a tab (core/sessions.ts docKind). */
 export function kindIcon(kind: string): IconName {
   const k = kind.toLowerCase();
-  if (k === "pdf" || k === "ai") return "pdf";
+  if (k === "pdf") return "pdf";
   // the work-mode / page-kind set (ModeSwitch.tsx MODE_ICON), so a tab says the same thing as the switch
   if (k === "pptx" || k === "slide" || k === "odp") return "modeSlide";
   if (["docx", "hwpx", "hwp", "doc", "document", "md", "markdown", "html", "txt", "rtf", "odt", "epub", "xlsx", "csv"].includes(k)) return "modeDoc";

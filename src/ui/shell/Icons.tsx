@@ -1031,39 +1031,46 @@ export function Icon({ name, size = 16, className }: { name: IconName; size?: nu
   );
 }
 
-/** Point on the logo ring (32-unit box, PIL angles: 0° = right, clockwise). */
-const ringPt = (deg: number, r: number) => {
-  const a = (deg * Math.PI) / 180;
-  return `${(16 + r * Math.cos(a)).toFixed(2)} ${(16 + r * Math.sin(a)).toFixed(2)}`;
+/** The cut edge between two felt bands (32-unit box, degrees clockwise from the right): nearly straight, slightly
+ *  curved, as assets/icon_art.py build() draws it. Points from the inner rim to the outer one. */
+const LOGO_RO = 14;
+const seam = (deg: number, ri: number) => {
+  const w = LOGO_RO - ri;
+  return [-1, -0.5, 0, 0.5, 1].map((k) => {
+    const r = ri + (w * (k + 1)) / 2;
+    const a = (deg * Math.PI) / 180 + (w * (0.2 * Math.sin(k * 0.4 * Math.PI) - 0.14)) / r;
+    return `${(16 + r * Math.cos(a)).toFixed(2)} ${(16 + r * Math.sin(a)).toFixed(2)}`;
+  });
 };
-const ringArc = (from: number, to: number, r: number) => `M${ringPt(from, r)}A${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${ringPt(to, r)}`;
-/** violet · teal · coral spans of assets/make_icon.py (woven_ring), in the same order */
-const RING: [number, number, string][] = [
-  [-120, 10, "#7c5cff"],
-  [0, 130, "#22d3c5"],
-  [120, 250, "#ff6b81"],
+/** One band: from its own cut edge to the next one's, along both rims. */
+const logoBand = (deg: number, ri: number) => {
+  const a = seam(deg, ri), b = seam(deg + 120, ri);
+  return `M${a.join("L")}A${LOGO_RO} ${LOGO_RO} 0 0 1 ${b[4]}L${b.slice(0, 4).reverse().join("L")}A${ri} ${ri} 0 0 0 ${a[0]}Z`;
+};
+/** violet, teal and coral felt, and each one's shade beside the band lying over its end (icon_art.py THEME) */
+const LOGO_BANDS: [number, string, string][] = [
+  [-120, "#8a7dbe", "#665d8d"],
+  [0, "#5c9e97", "#447570"],
+  [120, "#db8676", "#a26357"],
 ];
-const LOGO_INK = "#1c1830";
 
 /**
- * The Omniweave mark: the app icon's woven ring (assets/make_icon.py) on its ink tile, three threads each passing
- * over the next. Flat colours, no gradient, so the title bar (22 px), start screen and About match the taskbar icon.
+ * The Omniweave mark: the app icon's felt ring on its cream tile (assets/icon_art.py), as a flat drawing so it stays
+ * sharp at every UI scale. Like the icon's own small sizes, below 24 px it is the ring alone, a little heavier.
  */
 export function LogoMark({ size = 22 }: { size?: number }) {
-  const r = 8.4;
-  const w = size < 28 ? 4.4 : 3.8;
+  const small = size < 24;
+  const ri = small ? 6.5 : 8;
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill={LOGO_INK} />
-      {RING.map(([a, b, c]) => (
+      <rect x="0.3" y="0.3" width="31.4" height="31.4" rx="7.2" fill="#f3ecde" stroke="#d6ccb8" strokeWidth="0.6" />
+      {LOGO_BANDS.map(([deg, c, shade]) => (
         <g key={c}>
-          <path d={ringArc(a, b, r)} fill="none" stroke={LOGO_INK} strokeWidth={w + 1.6} strokeLinecap="round" />
-          <path d={ringArc(a, b, r)} fill="none" stroke={c} strokeWidth={w} strokeLinecap="round" />
+          <path d={logoBand(deg, ri)} fill={c} />
+          {!small && <path d={`M${seam(deg + 115, ri).join("L")}L${seam(deg + 120.5, ri).reverse().join("L")}Z`} fill={shade} />}
         </g>
       ))}
-      {/* interlace: the violet thread's head passes back over the coral tail */}
-      <path d={ringArc(-120, -100, r)} fill="none" stroke={LOGO_INK} strokeWidth={w + 1.6} strokeLinecap="round" />
-      <path d={ringArc(-120, -90, r)} fill="none" stroke={RING[0][2]} strokeWidth={w} strokeLinecap="round" />
+      {!small && [0, 1, 2, 3].map((i) => <rect key={i} x={12 + (i % 2) * 5} y={12 + (i >> 1) * 5} width="3" height="3" rx="0.4" fill={i === 0 || i === 3 ? "#7a738e" : "#beb5b7"} />)}
     </svg>
   );
 }

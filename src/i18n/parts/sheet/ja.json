@@ -3,6 +3,7 @@
   "sheet.formulaBar": "数式バー",
   "sheet.insertFunction": "関数の挿入",
   "sheet.addSheet": "新しいシート",
+  "sheet.status.pos": "シート {n}/{total}",
   "sheet.tabs": "シート見出し",
   "sheet.renameTip": "ダブルクリックで名前の変更",
   "sheet.badName": "シート名は 31 文字までで、: \\ / ? * [ ] は使えません",

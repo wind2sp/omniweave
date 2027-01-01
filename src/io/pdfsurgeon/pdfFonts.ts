@@ -1,10 +1,14 @@
-// PDF Surgeon — the editing view's copy of a PDF's embedded TrueType font. Elevated text ("PDF 텍스트 편집") is drawn
+// PDF Surgeon — the editing view's copy of a PDF's embedded TrueType font (CFF programs: cffFont.ts). Elevated text ("PDF 텍스트 편집") is drawn
 // by Omniweave's text engine, which addresses fonts by Unicode; an embedded CID TrueType subset usually has no usable
 // Unicode cmap (glyphs are reached through CIDs) and often lacks the tables browsers require (name, OS/2, post).
 // fontFaceSfnt() rebuilds the font: the original glyph tables byte for byte, a new Unicode cmap (format 4 + 12) from
 // the PDF's own code → Unicode → glyph mapping, and minimal name / OS/2 / post tables when missing. The PDF itself is
 // never changed: this copy only feeds a FontFace (family "omw-pdf-<hash>") for drawing on screen.
 // Specification: Apple TrueType Reference / OpenType 1.9 table formats (cmap 4 & 12, name, OS/2, post).
+
+import { setFontLabel } from "../../core/fontLabels";
+import { cffTables } from "./cffFont";
+import type { FontProgram } from "./fonts";
 
 const u16 = (b: Uint8Array, o: number) => (b[o] << 8) | b[o + 1];
 const u32 = (b: Uint8Array, o: number) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
@@ -186,6 +190,23 @@ export function fontFaceSfnt(data: Uint8Array, uniToGid: Map<number, number>, fa
   if (!out.has("OS/2")) out.set("OS/2", buildOs2(t.get("hhea"), t.get("head")));
   // hinting programs of subsets often reference functions that were cut away: drop them (outlines are unchanged)
   for (const k of ["fpgm", "prep", "cvt ", "hdmx", "LTSH", "VDMX", "kern", "gasp"]) out.delete(k);
+  return packSfnt(out, 0x00010000);
+}
+
+/** A browser-loadable OpenType font around an embedded CFF program, with a Unicode cmap from its `uniToGid`. */
+export function cffSfnt(program: FontProgram, uniToGid: Map<number, number>, family: string): Uint8Array | null {
+  if (!program.cff || !uniToGid.size) return null;
+  const adv = program.advances?.();
+  const t = cffTables(program.data, program.cff, (g) => adv?.get(g));
+  t.set("cmap", buildCmap(uniToGid));
+  t.set("name", buildName(family));
+  t.set("post", buildPost());
+  t.set("OS/2", buildOs2(t.get("hhea"), t.get("head")));
+  return packSfnt(t, 0x4f54544f);
+}
+
+/** The tables as an sfnt file. */
+function packSfnt(out: Map<string, Uint8Array>, version: number): Uint8Array {
   const tags = [...out.keys()].sort();
   let sr = 1;
   while (sr * 2 <= tags.length) sr *= 2;
@@ -197,7 +218,7 @@ export function fontFaceSfnt(data: Uint8Array, uniToGid: Map<number, number>, fa
   }
   const b = new Uint8Array(size);
   const dv = new DataView(b.buffer);
-  dv.setUint32(0, 0x00010000);
+  dv.setUint32(0, version);
   dv.setUint16(4, tags.length);
   dv.setUint16(6, sr * 16);
   dv.setUint16(8, Math.log2(sr));
@@ -234,11 +255,22 @@ const familyBytes = new Map<string, Uint8Array>();
 /** The font program bytes (sfnt) behind an embedded font's FontFace family, or null for any other family. */
 export const embeddedFontBytes = (family: string): Uint8Array | null => familyBytes.get(family) ?? null;
 
+/** CSS unicode-range of a cmap. */
+function unicodeRange(map: Map<number, number>): string {
+  const out: [number, number][] = [];
+  for (const cp of [...map.keys()].sort((a, b) => a - b)) {
+    const last = out[out.length - 1];
+    if (last && cp === last[1] + 1) last[1] = cp;
+    else out.push([cp, cp]);
+  }
+  return out.map(([a, b]) => "U+" + a.toString(16) + (b > a ? "-" + b.toString(16) : "")).join(",");
+}
+
 /**
  * The FontFace family of an embedded font program (registered on first use: document.fonts.add + load, which fires
  * "loadingdone" so the app re-measures and repaints). Null without FontFace (Node) or when it cannot be rebuilt.
  */
-export function embeddedFontFamily(program: { data: Uint8Array; uniToGid: () => Map<number, number> }): string | null {
+export function embeddedFontFamily(program: FontProgram): string | null {
   if (families.has(program)) return families.get(program)!;
   const g = globalThis as { FontFace?: typeof FontFace; document?: Document };
   let fam: string | null = null;
@@ -246,17 +278,27 @@ export function embeddedFontFamily(program: { data: Uint8Array; uniToGid: () => 
     const map = program.uniToGid();
     fam = "omw-pdf-" + programKey(program.data, map);
     if (!registered.has(fam)) {
-      const sfnt = fontFaceSfnt(program.data, map, fam);
+      const sfnt = program.cff ? cffSfnt(program, map, fam) : fontFaceSfnt(program.data, map, fam);
       if (!sfnt) fam = null;
       else {
         registered.add(fam);
         familyBytes.set(fam, sfnt);
+        if (program.label) setFontLabel(fam, program.label);
         try {
-          const face = new g.FontFace(fam, sfnt);
-          g.document.fonts.add(face);
-          face.load().catch(() => {
-            g.document?.fonts.delete(face);
-          });
+          // a bold (italic) program is already bold: as a face of every weight it is not thickened once more, while
+          // making regular text bold still works. The subset only answers for the characters it has; the rest come
+          // from the same font installed on this PC (by its PostScript name), when it is there.
+          const weight = program.bold ? "1 1000" : "normal";
+          const range = unicodeRange(map);
+          const ps = program.ps?.replace(/["\\\n]/g, "");
+          for (const style of program.italic ? ["normal", "italic"] : ["normal"])
+            for (const [src, desc] of [...(ps ? [[`local("${ps}")`, { weight, style }] as const] : []), [sfnt, { weight, style, unicodeRange: range }] as const]) {
+              const face = new g.FontFace(fam, src as string | BufferSource, desc);
+              g.document.fonts.add(face);
+              face.load().catch(() => {
+                g.document?.fonts.delete(face);
+              });
+            }
         } catch {
           fam = null;
         }

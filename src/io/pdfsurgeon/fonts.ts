@@ -7,6 +7,7 @@ import { PDFArray, PDFDict, PDFName, PDFRef, PDFStream, StandardFontEmbedder, St
 import { baseEncodingTable, glyphToUnicode, type BaseEncoding } from "./encodings";
 import { dget, dictOf, look, nameOf, numArray, numOf, refKey, streamBytes, textOf, type SurgeonDoc } from "./document";
 import { Lexer, PdfStr } from "./syntax";
+import { bareCff, readCff, type CffInfo } from "./cffFont";
 
 export interface FontInfo {
   id: string;
@@ -31,10 +32,107 @@ export interface FontInfo {
   /** encode text in this font; null entries mark characters the font cannot show */
   encode(text: string): { text: string; bytes: Uint8Array | null }[];
   /**
-   * The embedded TrueType program of a composite (CID) font and its Unicode → glyph id table, so the editing view
-   * can draw with the original glyphs (pdfFonts.ts rebuilds a cmap for it). Absent for other fonts.
+   * The embedded TrueType or CFF program and its Unicode → glyph id table, so the editing view can draw with the
+   * original glyphs (pdfFonts.ts rebuilds a font file from it). Absent for fonts that are not embedded, Type 1
+   * (FontFile) and Type 3 fonts.
    */
-  program?: { data: Uint8Array; uniToGid: () => Map<number, number> };
+  program?: FontProgram;
+}
+
+export interface FontProgram {
+  data: Uint8Array;
+  uniToGid: () => Map<number, number>;
+  /** a bare CFF program (FontFile3); absent for TrueType */
+  cff?: CffInfo;
+  /** advance of a glyph for font size 1, from the PDF's widths (CFF programs: the wrapper's hmtx) */
+  advances?: () => Map<number, number>;
+  /** PostScript name without the subset tag, and the name people know the font by */
+  ps?: string;
+  label?: string;
+  bold?: boolean;
+  italic?: boolean;
+}
+
+const fontNames = new WeakMap<object, Map<string, string>>();
+/** PostScript name → "family face" as the file's XMP lists its fonts (Illustrator: 나눔스퀘어 Bold, Futura PT Medium). */
+function xmpFontNames(doc: SurgeonDoc): Map<string, string> {
+  const key = doc.plain;
+  let m = fontNames.get(key);
+  if (m) return m;
+  m = new Map();
+  fontNames.set(key, m);
+  try {
+    const md = look(doc.ctx, doc.pdf.catalog.get(PDFName.of("Metadata")));
+    if (!(md instanceof PDFStream)) return m;
+    const xmp = new TextDecoder().decode(streamBytes(doc.ctx, md));
+    if (!xmp.includes("stFnt:")) return m;
+    const un = (s: string) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    for (const li of xmp.split("<rdf:li").slice(1)) {
+      const of = (k: string) => un(new RegExp(`stFnt:${k}(?:="|>)([^"<]*)`).exec(li)?.[1] ?? "").trim();
+      const ps = of("fontName"), family = of("fontFamily"), face = of("fontFace");
+      if (ps && family) m.set(ps, face && !/^(regular|normal|roman)$/i.test(face) ? `${family} ${face}` : family);
+    }
+  } catch {
+    /* unreadable metadata: the PostScript names are shown */
+  }
+  return m;
+}
+const labelOf = (doc: SurgeonDoc, ps: string) => xmpFontNames(doc).get(ps) ?? ps.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_,]+/g, " ").trim();
+
+/** Every subtable of a TrueType 'cmap' this reader knows (formats 0, 4, 6, 12): code → glyph id. */
+function trueTypeCmaps(data: Uint8Array): { pid: number; eid: number; map: Map<number, number> }[] {
+  const out: { pid: number; eid: number; map: Map<number, number> }[] = [];
+  try {
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let cmap = -1;
+    for (let i = 0; i < dv.getUint16(4); i++) if (dv.getUint32(12 + i * 16) === 0x636d6170) cmap = dv.getUint32(12 + i * 16 + 8);
+    if (cmap < 0) return out;
+    for (let i = 0; i < dv.getUint16(cmap + 2); i++) {
+      const off = cmap + dv.getUint32(cmap + 8 + i * 8), map = new Map<number, number>();
+      const put = (c: number, g: number) => void (g && map.set(c, g));
+      try {
+        const fmt = dv.getUint16(off);
+        if (fmt === 0) for (let c = 0; c < 256; c++) put(c, dv.getUint8(off + 6 + c));
+        else if (fmt === 6) for (let k = 0, first = dv.getUint16(off + 6); k < dv.getUint16(off + 8); k++) put(first + k, dv.getUint16(off + 10 + k * 2));
+        else if (fmt === 4) {
+          const x2 = dv.getUint16(off + 6), ends = off + 14, starts = ends + x2 + 2, deltas = starts + x2, ranges = deltas + x2;
+          for (let s = 0; s < x2; s += 2) {
+            const ro = dv.getUint16(ranges + s);
+            for (let c = dv.getUint16(starts + s); c <= dv.getUint16(ends + s) && c !== 0xffff; c++) {
+              const g = ro ? dv.getUint16(ranges + s + ro + (c - dv.getUint16(starts + s)) * 2) : c;
+              put(c, ro && !g ? 0 : (g + dv.getInt16(deltas + s)) & 0xffff);
+            }
+          }
+        } else if (fmt === 12)
+          for (let k = 0; k < Math.min(dv.getUint32(off + 12), 65536); k++) {
+            const a = dv.getUint32(off + 16 + k * 12), b = dv.getUint32(off + 20 + k * 12), g = dv.getUint32(off + 24 + k * 12);
+            for (let c = a; c <= b && c - a < 65536; c++) put(c, g + (c - a));
+          }
+      } catch {
+        /* a damaged subtable: what was read of it counts */
+      }
+      out.push({ pid: dv.getUint16(cmap + 4 + i * 8), eid: dv.getUint16(cmap + 6 + i * 8), map });
+    }
+  } catch {
+    /* damaged: no subtables */
+  }
+  return out;
+}
+
+/** The embedded program of a font descriptor as the editing view can use it (TrueType or CFF), or null. */
+function embeddedProgram(doc: SurgeonDoc, desc: PDFDict | undefined): { data: Uint8Array; cff?: CffInfo } | null {
+  try {
+    const f2 = desc?.get(PDFName.of("FontFile2")), f3 = desc?.get(PDFName.of("FontFile3"));
+    if (f2) {
+      const data = streamBytes(doc.ctx, f2);
+      return trueTypeGlyphs(data) ? { data } : null;
+    }
+    const data = f3 ? bareCff(streamBytes(doc.ctx, f3)) : null;
+    const cff = data ? readCff(data) : null;
+    return data && cff ? { data, cff } : null;
+  } catch {
+    return null;
+  }
 }
 
 // ───────── CMaps ─────────
@@ -318,6 +416,7 @@ function simpleFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | null
   const table = baseEncodingTable(baseEnc);
   const diffs = dget(ctx, encDict, "Differences");
   const fromDiff = new Set<number>();
+  const diffName = new Map<number, string>();
   if (diffs instanceof PDFArray) {
     let code = 0;
     for (const v of diffs.asArray()) {
@@ -326,6 +425,7 @@ function simpleFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | null
       if (n != null) code = n;
       else if (nameOf(o) != null && code < 256) {
         table[code] = glyphToUnicode(nameOf(o)!);
+        diffName.set(code, nameOf(o)!);
         fromDiff.add(code++);
       }
     }
@@ -352,6 +452,35 @@ function simpleFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | null
   for (let c = 0; c < 256; c++) entries.push([c, unicode(c)]);
   let rev: Map<string, number> | null = null;
   const style = styleOf(base, desc, ctx);
+  const emb = type3 ? null : embeddedProgram(doc, desc);
+  // glyph of a character code: by glyph name in a CFF program, through the font's own cmap in a TrueType one (§9.6.6.4)
+  let codeGids: Map<number, number> | null = null;
+  const gids = (): Map<number, number> => {
+    if (codeGids) return codeGids;
+    codeGids = new Map();
+    if (!emb) return codeGids;
+    if (emb.cff) {
+      const byName = new Map(emb.cff.names.map((n, g) => [n, g] as const).reverse());
+      const byChar = new Map<string, number>();
+      emb.cff.names.forEach((n, g) => {
+        const u = glyphToUnicode(n);
+        if (g && u && !n.includes(".") && !byChar.has(u)) byChar.set(u, g);
+      });
+      for (let c = 0; c < 256; c++) {
+        const g = diffName.has(c) ? byName.get(diffName.get(c)!) : table[c] ? byChar.get(table[c]) : undefined;
+        if (g) codeGids.set(c, g);
+      }
+    } else {
+      const maps = trueTypeCmaps(emb.data);
+      const sym = maps.find((m) => m.pid === 3 && m.eid === 0)?.map, mac = maps.find((m) => m.pid === 1)?.map;
+      const uni = maps.find((m) => m.pid === 3 && m.eid === 1)?.map ?? maps.find((m) => m.pid === 0)?.map;
+      for (let c = 0; c < 256; c++) {
+        const g = (table[c] ? uni?.get(table[c].codePointAt(0)!) : undefined) ?? sym?.get(0xf000 + c) ?? sym?.get(c) ?? mac?.get(c);
+        if (g) codeGids.set(c, g);
+      }
+    }
+    return codeGids;
+  };
   return {
     id,
     ref,
@@ -365,6 +494,26 @@ function simpleFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | null
     unicode,
     advance,
     used,
+    ...(emb && !emb.cff?.cid
+      ? {
+          program: {
+            ...emb,
+            ps: base,
+            label: labelOf(doc, base),
+            bold: style.bold,
+            italic: style.italic,
+            uniToGid: () => {
+              const m = new Map<number, number>();
+              for (const [c, g] of gids()) {
+                const u = unicode(c);
+                if (u && [...u].length === 1 && !m.has(u.codePointAt(0)!)) m.set(u.codePointAt(0)!, g);
+              }
+              return m;
+            },
+            advances: () => new Map([...gids()].filter(([c]) => !widths || (c >= first && c - first < widths.length && advance(c) > 0)).map(([c, g]) => [g, advance(c)])),
+          },
+        }
+      : {}),
     encode: (text) => encoder((rev ??= reverseMap(entries)), ok, (c) => Uint8Array.of(c))(text),
   };
 }
@@ -520,6 +669,20 @@ function compositeFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | n
     return [];
   };
   const style = styleOf(base, desc, ctx);
+  // a CFF program (CIDFontType0C): CID → glyph by its charset when CID-keyed, else the glyph number itself (§9.7.4.2)
+  const cffProg = ff2 ? null : embeddedProgram(doc, desc);
+  const cff = cffProg?.cff;
+  const progData = ttData && glyph ? ttData : cffProg?.data;
+  const glyphOf = (c: number) => (cff ? (cff.cid ? cff.cidToGid.get(c) ?? 0 : c < cff.glyphs ? c : 0) : gidOf(c));
+  const eachGlyph = (fn: (cp: number, g: number, code: number) => void) => {
+    for (const [code, u] of entries()) {
+      const cp = u.codePointAt(0);
+      const c = cidOf(code);
+      if (cp === undefined || [...u].length !== 1 || c < 0) continue;
+      const g = glyphOf(c);
+      if (g > 0) fn(cp, g, code);
+    }
+  };
   return {
     id,
     ref,
@@ -533,19 +696,23 @@ function compositeFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | n
     unicode,
     advance,
     used,
-    ...(ttData && glyph
+    ...(progData
       ? {
           program: {
-            data: ttData,
+            data: progData,
+            ...(cff ? { cff } : {}),
+            ps: base,
+            label: labelOf(doc, base),
+            bold: style.bold,
+            italic: style.italic,
             uniToGid: () => {
               const m = new Map<number, number>();
-              for (const [code, u] of entries()) {
-                const cp = u.codePointAt(0);
-                const c = cidOf(code);
-                if (cp === undefined || [...u].length !== 1 || c < 0 || m.has(cp)) continue;
-                const g = gidOf(c);
-                if (g > 0) m.set(cp, g);
-              }
+              eachGlyph((cp, g) => void (m.has(cp) || m.set(cp, g)));
+              return m;
+            },
+            advances: () => {
+              const m = new Map<number, number>();
+              eachGlyph((_, g, code) => void (m.has(g) || m.set(g, advance(code))));
               return m;
             },
           },

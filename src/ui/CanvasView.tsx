@@ -10,12 +10,13 @@ import { HF_EDIT_EVENT, hfAreaAt, hfEditNode, hfNodeId, parseHfId, renderMasterO
 import { distanceToContour, pointInContours } from "../core/vector";
 import { TILE, newText, type Page, type SceneNode, type TableNode, type TextNode, type Vec2 } from "../core/types";
 import { Stroke } from "../render/brush";
-import { WeaveCache, type WeaveStats } from "../render/weave";
+import { WeaveCache, pageFrame, type WeaveStats } from "../render/weave";
 import { drawFidelity } from "./fidelity";
 import { addToDictionary, drawSpelling, ignoreAll, replaceWord, spellAt, suggestionsFor } from "./spell";
 import { PopMenu } from "./shell/DocTabs";
 import type { MenuItem } from "./shell/controls";
-import { importFile, nodesAt, openAndRemember, setViewportSize, fitCurrent, placeImage, viewIsFitted, viewportNow, keepCentre } from "./actions";
+import { selectPage } from "./pageActions";
+import { importFile, nodesAt, openAndRemember, setViewportSize, fitCurrent, refit, placeImage, viewIsFitted, viewportNow, keepCentre } from "./actions";
 import { claimDrop, droppedFiles, placesOnPage } from "./fileDrop";
 import { command, commandLabel, enabled } from "./commands";
 import { followCanvasSize, followsCanvas } from "./viewFollow";
@@ -74,7 +75,8 @@ import { selectionCentre, transformSelection, xformGesture, type TransformKind, 
 import { openDesignXform } from "./shell/DesignXformDialog";
 import { d2Down, d2Draw, d2Hover, d2Key, d2Move, d2Up, type D2Env } from "./design2Canvas";
 import { liveParts } from "../core/liveVector";
-import { addBoard, drawBoards, moveBoard, pickBoardAt } from "./artboards";
+import { addBoard, boardsShown, drawBoardNames, drawBoards, drawPaper, moveBoard, otherBoards, pickBoardAt } from "./artboards";
+import { drawOutside, dropOnBoard } from "./pasteboard";
 import { isTypePath, typeOnPath } from "./designPathText";
 import { isPathTool, nudgeAnchors, pathHitAt, selectedAnchors, setInsideTest, shownPaths, useAnchors } from "./pathTools";
 import {
@@ -103,6 +105,8 @@ if (import.meta.env.DEV) Object.assign(window, { __omwCrisp: crisp, __omwWeave: 
 
 const S = () => useStore.getState();
 const workspaceColor = () => getComputedStyle(document.documentElement).getPropertyValue("--workspace").trim() || "#1b1d22";
+/** Illustrator's canvas: a middle grey, so black and white objects beside an artboard are both seen. */
+const pasteboardColor = () => getComputedStyle(document.documentElement).getPropertyValue("--pasteboard").trim() || workspaceColor();
 const ACCENT = "#2b74ec"; // selection blue: the UI accent, a step brighter so it reads on dark pasteboard and white pages (VISUAL_DESIGN.md)
 const GUIDE = "#16b8d9";
 const SMART = "#ff3d9a";
@@ -252,6 +256,23 @@ function topHit(p: Vec2): SceneNode | undefined {
   return nodesAt(p[0], p[1]).find((n) => (!iso || iso(n)) && hitNode(n, p, tol));
 }
 
+let wheelSum = 0, wheelAt = 0;
+/** PowerPoint: with the whole slide in the window, the wheel goes to the next / previous slide (one a notch). */
+function slideWheel(dx: number, dy: number, h: number): boolean {
+  const s = S(), page = currentPage();
+  if (!page || page.kind !== "SLIDE" || currentEditMode() !== "SLIDE" || Math.abs(dx) > Math.abs(dy) || page.height * s.view.zoom > h) return false;
+  const now = performance.now();
+  if (now - wheelAt > 250 || Math.sign(dy) !== Math.sign(wheelSum)) wheelSum = 0;
+  wheelAt = now;
+  wheelSum += dy;
+  if (Math.abs(wheelSum) < 60) return true;
+  const i = s.doc.pages.findIndex((p) => p.id === page.id);
+  const to = s.doc.pages[i + Math.sign(wheelSum)];
+  wheelSum = 0;
+  if (to) selectPage(to.id);
+  return true;
+}
+
 let previewCv: HTMLCanvasElement | null = null;
 /** A scratch canvas for the selection-clipped brush preview (reused). */
 function clipPreview(w: number, h: number): HTMLCanvasElement {
@@ -354,30 +375,33 @@ export function CanvasView() {
     c.setTransform(1, 0, 0, 1, 0, 0);
     // the drawing screen: model space all around (no paper, no shadow), the page in model-space colours
     const ch = cadCanvas();
-    c.fillStyle = ch ? ch.background() : workspaceColor();
+    c.fillStyle = ch ? ch.background() : currentEditMode() === "DESIGN" ? pasteboardColor() : workspaceColor();
     c.fillRect(0, 0, cm.width, cm.height);
-    const { zoom, panX, panY } = s.view;
+    const { zoom } = s.view;
     if (ch) {
       const st = weave.render(c, s.doc, ch.displayPage(page, zoom), null, s.view, w, h, dpr, editingRef.current ? new Set([editingRef.current.id]) : null, invalidate, MODEL_SPACE);
       useStats.setState({ stats: st, fps: useStats.getState().fps });
       paintOverlay(co, page);
       return;
     }
-    // page shadow
+    // the page's paper: a document is a sheet with a shadow (Word); an artboard, a slide and a picture are plain and flat
+    const mode = currentEditMode();
+    const frame0 = pageFrame(page, s.view, dpr);
+    if (mode !== "DOCUMENT") drawPaper(c, page, frame0, dpr, true);
+    else {
     c.save();
     c.shadowColor = "rgba(0,0,0,.45)";
     c.shadowBlur = 24 * dpr;
     c.shadowOffsetY = 6 * dpr;
     c.fillStyle = page.background;
     // page edges on whole device pixels (the tiles inside are blitted at the same rounding)
-    const fx0 = Math.round(panX * dpr), fy0 = Math.round(panY * dpr);
-    c.fillRect(fx0, fy0, Math.round((panX + page.width * zoom) * dpr) - fx0, Math.round((panY + page.height * zoom) * dpr) - fy0);
+    c.fillRect(...frame0);
     c.restore();
-    const mode = currentEditMode();
+    }
     // image mode: a transparent canvas shows Photoshop's checkerboard under the pixels
     if (mode === "IMAGE" && !isOpaqueColor(page.background)) {
       c.fillStyle = checker(c, dpr) ?? "#ffffff";
-      c.fillRect(fx0, fy0, Math.round((panX + page.width * zoom) * dpr) - fx0, Math.round((panY + page.height * zoom) * dpr) - fy0);
+      c.fillRect(...frame0);
     }
     // design mode outline view (Ctrl+Y): paths as hairlines, pictures and text as framed boxes, no paint
     if (mode === "DESIGN" && useDesign.getState().outline) {
@@ -394,7 +418,15 @@ export function CanvasView() {
       drawFormatMarks(c, s.doc, pg, v, dpr);
     });
     // the design mode: the document's other artboards around this one, on one canvas (Illustrator; ui/artboards.ts)
-    if (mode === "DESIGN") drawBoards(c, s.doc, page, s.view, dpr, w, h, (pg, v) => void weave.render(c, s.doc, pg, renderMasterOf(s.doc, pg), v, w, h, dpr, null, invalidate));
+    const boards = boardsShown(s.doc, mode);
+    if (boards) drawBoards(c, s.doc, page, s.view, dpr, w, h, (pg, v) => void weave.render(c, s.doc, pg, renderMasterOf(s.doc, pg), v, w, h, dpr, null, invalidate));
+    // objects outside the artboards / the slide: still there (ui/pasteboard.ts)
+    if (mode === "DESIGN" || mode === "SLIDE") {
+      const around = (pg: Page, v: typeof s.view, ex: Set<string> | null) => drawOutside(c, pg, v, dpr, (b, area) => void weave.render(c, s.doc, b, null, v, w, h, dpr, ex, invalidate, area));
+      if (mode === "DESIGN") for (const b of otherBoards(s.doc, page.id, s.view)) around(b.page, b.view, null);
+      around(page, s.view, exclude);
+    }
+    if (boards) drawBoardNames(c, s.doc, page, s.view, dpr);
     drawFidelity(c, page, masterOf(s.doc, page), s.view, dpr, invalidate);
     // spelling: red wavy lines under misspelled words (screen only; ui/spell.ts)
     drawSpelling(c, page, s.view, dpr, invalidate, editingRef.current?.id);
@@ -1172,7 +1204,7 @@ export function CanvasView() {
       }
       const before = viewportNow();
       setViewportSize(w, h);
-      if (viewIsFitted()) fitCurrent();
+      if (viewIsFitted()) refit();
       // zoomed in by hand: the window's centre stays put (image / design / CAD; the document mode scrolls its own way)
       else if (seen && before.w > 1 && before.h > 1 && w > 1 && h > 1 && (before.w !== w || before.h !== h) && (followsCanvas(currentEditMode()) || !!cadCanvas()))
         S().set({ view: keepCentre(S().view, w - before.w, h - before.h) });
@@ -1449,6 +1481,7 @@ export function CanvasView() {
         const dx = e.shiftKey ? e.deltaY : e.deltaX, dy = e.shiftKey ? 0 : e.deltaY;
         // docView: in the document mode the wheel scrolls through the pages
         if (docModeNow()) docWheel(dx, dy, el.clientWidth, el.clientHeight);
+        else if (slideWheel(dx, dy, el.clientHeight)) return;
         else S().set({ view: { ...v, panX: v.panX - dx, panY: v.panY - dy } });
       }
     };
@@ -1689,7 +1722,12 @@ export function CanvasView() {
     // docView: a press on a page above / below the current one (document mode) makes it current first
     if (e.button === 0) pickPageAt(...local(e), el.clientHeight);
     // the design mode: a press on another artboard makes it current (nothing moves on screen; ui/artboards.ts)
-    if (e.button === 0 && currentEditMode() === "DESIGN" && S().tool !== "hand" && !spaceDown.current) pickBoardAt(...local(e));
+    if (e.button === 0 && boardsShown(S().doc, currentEditMode()) && S().tool !== "hand" && !spaceDown.current) {
+      // (a press on the selection's own handles, also where they lie over another artboard, stays with it)
+      const pg = currentPage(), sb = pg && S().tool === "select" ? selectionBox(pg, S().selection) : null;
+      const q = screenToPage(...local(e));
+      if (!sb || !pickHandle(sb.box, q, HANDLE_PX / S().view.zoom, { edges: !sb.multi, rotateReach: ROTATE_PX / S().view.zoom })) pickBoardAt(...local(e), S().tool === "select" || S().tool === "direct" ? hitNode : undefined);
+    }
     const s = S();
     const page = currentPage();
     if (!page) return;
@@ -2425,6 +2463,7 @@ export function CanvasView() {
         break;
       case "move":
         if (d.moved) {
+          if (currentEditMode() === "DESIGN") dropOnBoard(s.selection);
           s.endGesture(tr(d.copies ? "doc.history.duplicate" : "shell.hist.move"));
           // what Ctrl+D (Transform Again) repeats
           recordMove(d.dx ?? 0, d.dy ?? 0, !!d.copies);

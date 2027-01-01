@@ -3,6 +3,7 @@
   "sheet.formulaBar": "Formula Bar",
   "sheet.insertFunction": "Insert Function",
   "sheet.addSheet": "New sheet",
+  "sheet.status.pos": "Sheet {n} of {total}",
   "sheet.tabs": "Sheet tabs",
   "sheet.renameTip": "Double-click to rename",
   "sheet.badName": "A sheet name has at most 31 characters and cannot contain : \\ / ? * [ ]",

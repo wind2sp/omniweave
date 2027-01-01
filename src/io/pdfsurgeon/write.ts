@@ -7,9 +7,9 @@
 
 import { PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFStream, type PDFFont } from "pdf-lib";
 import { applyTransform, invertTransform, scaleYOf } from "../../core/geom";
-import type { Contour, PdfCover, SceneNode, TextNode, Transform, VectorNode } from "../../core/types";
-import { contentParts, dictOf, hasIllustratorData, inherited, look, pageDict, type SurgeonDoc } from "./document";
-import { BASELINE, LINE_SPACING, illustratorMarked, isSurgeonId, modelPage, type ElevateOptions, type PageModel, type TextLine, type VectorItem } from "./elevate";
+import type { ImageNode, Contour, PdfCover, SceneNode, TextNode, Transform, VectorNode } from "../../core/types";
+import { contentParts, dictOf, hasIllustratorData, inherited, look, pageDict, pageView, type SurgeonDoc } from "./document";
+import { BASELINE, LINE_SPACING, illustratorMarked, isSurgeonId, modelPage, pictureId, type ElevateOptions, type PageModel, type TextLine, type VectorItem } from "./elevate";
 import { cloneDict, lastXref, reserveNumbers, writeFull, writeIncremental } from "./incremental";
 import { PdfName, hexOf, num, serialize, type Op } from "./syntax";
 import { apply, inv, mul, rotate, scaleOf, translate, type M } from "./matrix";
@@ -19,6 +19,7 @@ import { mirrorIllustratorEdits, type AiMirror } from "./aiPrivate";
 import { writeOmwPiece, type OmwPageData } from "./omwPiece";
 import { padTtfSubsetGlyphs } from "../fontkitPatch";
 import type { ColorState } from "./interpret";
+import { cmykToRgb, rgbToCmyk } from "./cmyk";
 import { paintBox } from "../../core/vector";
 import { arrowContours } from "../../core/arrowheads";
 import { liveParts } from "../../core/liveVector";
@@ -34,13 +35,29 @@ export interface PageEditInput {
   nodes: SceneNode[];
   /** the page was elevated by PDF Surgeon (its nodes carry surgeon ids) */
   elevated: boolean;
+  /** rules the page was elevated under (index.ts ENGINE_VERSION; omitted = the current ones) */
+  rules?: number;
   /** legacy "cover" rectangles from the old elevation method, painted as filled rectangles */
   covers?: PdfCover[];
   /** placement of the PdfNode on the Omniweave page (default: identity at page size) */
   pdfNode?: { transform: Transform; width: number; crop?: { x: number; y: number; w: number; h: number } };
+  /**
+   * Pictures placed from Illustrator's native data (aiPictures.ts), by node id. `view`: every picture of the page comes
+   * out (the editor's background). `out`: the page was elevated with them out (index.ts PICTURES_MARK). `write`: pictures the PDF part lacks are written although nobody changed them.
+   */
+  pictures?: { refs: Record<string, AiPictureRef>; out?: boolean; view?: boolean; write?: boolean };
   /** Omniweave's own page data to keep in the page (the perspective grid; io/pdfsurgeon/omwPiece.ts); omitted = left as it is */
   omw?: OmwPageData | null;
 }
+
+/** What an unchanged picture looks like (pictureSig), and whether the PDF part already draws it so. */
+export interface AiPictureRef {
+  sig: string;
+  pdf: boolean;
+}
+const r3 = (v: number | undefined) => (v === undefined ? "" : Math.round(v * 1000) / 1000);
+export const pictureSig = (n: ImageNode) =>
+  [n.assetId, n.width, n.height, r3(n.transform.x), r3(n.transform.y), r3(n.transform.rotation), n.transform.scale.toPrecision(6), scaleYOf(n.transform).toPrecision(6), n.crop ? [n.crop.x, n.crop.y, n.crop.w, n.crop.h].map(r3).join(",") : "", r3(n.opacity), n.blendMode].join("|");
 
 export interface SaveOptions extends ElevateOptions {
   /** fallback font (TTF/OTF) for characters the original font cannot show and for added text */
@@ -49,9 +66,13 @@ export interface SaveOptions extends ElevateOptions {
   imageBytes?: (assetId: string) => { bytes: Uint8Array; mime: string } | undefined;
   /** original page indices to keep, in output order (default: every page, unchanged order) */
   pageOrder?: number[];
+  /** the editor's background, not a file to keep: Illustrator's data just goes */
+  forView?: boolean;
 }
 
 export interface SaveReport {
+  /** pictures Illustrator shows that the PDF part lacks were not written, as nothing else changed (index.ts saveSurgical) */
+  picturesPending?: boolean;
   changed: boolean;
   editedText: number;
   deletedText: number;
@@ -66,6 +87,8 @@ export interface SaveReport {
   illustratorDataUpdated: boolean;
   /** why the edits could not be mirrored into Illustrator's private data (set with illustratorDataRemoved) */
   illustratorNote: string;
+  /** the technical reason behind it (not shown) */
+  illustratorReason?: string;
   /** things that could not be written (kept as in the original or left out) */
   skipped: string[];
   pagesReordered: boolean;
@@ -140,7 +163,7 @@ const rgbOp = (c: [number, number, number], op: "rg" | "RG") => `${num(c[0])} ${
 
 /**
  * A changed colour, written in the colour space family the original used: DeviceCMYK stays k/K
- * (the inverse of the reader's naive CMYK → RGB, so the colour reads back exactly) and DeviceGray
+ * (the inks that show as the colour, or the nearest to one ink cannot show: cmyk.ts) and DeviceGray
  * stays g/G for neutral colours. Other spaces (RGB, ICC, spot, Lab) cannot hold an arbitrary new
  * colour and are written as RGB.
  */
@@ -148,9 +171,7 @@ function colorOpLike(c: [number, number, number], orig: ColorState | null | unde
   const last = orig?.replay.trim().split(/\s+/).pop()?.toLowerCase();
   const [r, g, b] = c;
   if (last === "k") {
-    const k = 1 - Math.max(r, g, b);
-    const ink = (v: number) => (k >= 1 ? 0 : (1 - v - k) / (1 - k));
-    return `${num(ink(r))} ${num(ink(g))} ${num(ink(b))} ${num(k)} ${stroke ? "K" : "k"}`;
+    return `${rgbToCmyk(c).map(num).join(" ")} ${stroke ? "K" : "k"}`;
   }
   if (last === "g" && r === g && g === b) return `${num(r)} ${stroke ? "G" : "g"}`;
   return rgbOp(c, stroke ? "RG" : "rg");
@@ -817,6 +838,14 @@ function finishUnits(se: Session, model: PageModel, appended: string) {
 
 // ───────── verification ─────────
 
+/** Does a colour read back as written: itself, or (CMYK) as the inks nearest to it show? */
+const reads = (got: string | null, want: string | null) => {
+  if (!want || rgb255(got) === rgb255(want)) return true;
+  const a = parseCss(got), w = parseCss(want);
+  if (!a || !w) return false;
+  const inks = cmykToRgb(...rgbToCmyk(w));
+  return a.every((v, i) => Math.abs(v - inks[i]) < 2.5 / 255);
+};
 const rgb255 = (c: string | null | undefined) => {
   const v = parseCss(c);
   return v ? v.map((x) => Math.round(x * 255)).join(",") : "none";
@@ -838,7 +867,7 @@ function verifyVectors(se: Session, pageIndex: number, opts: SaveOptions, edited
   const byId = new Map(after.vectors.map((v) => [v.id, v.node]));
   for (const e of edited) {
     const got = byId.get(e.id);
-    const ok = !!got && (!e.cur.fill || rgb255(got.fill) === rgb255(e.cur.fill)) && (!e.cur.stroke || rgb255(got.stroke) === rgb255(e.cur.stroke));
+    const ok = !!got && reads(got.fill, e.cur.fill) && reads(got.stroke, e.cur.stroke);
     if (ok) se.report.editedVectors++;
     else se.report.skipped.push(t("engine.pdf.edit.colorMismatch", { name: e.name }));
   }
@@ -882,6 +911,97 @@ function inheritedRaw(ctx: SurgeonDoc["ctx"], node: PDFDict, key: string) {
   return undefined;
 }
 
+// ───────── pictures placed from Illustrator's native data ─────────
+
+/**
+ * Where a picture can be drawn in place of the one at `op` without the clips around that one: before the innermost
+ * enclosing `q` no clip (but the page's own rectangle) was set at. `m`: user space there → page px.
+ */
+function outsideClips(model: PageModel, it: { unit: string; op: number; base: M }): { at: number; m: M } {
+  const ops = model.analysis.units.get(it.unit)!.ops;
+  const here = { at: ops[it.op].s, m: it.base };
+  if (it.unit !== "page") return here; // (inside a form its clips stay)
+  let m: M = model.viewport, clipped = false, whole = false;
+  const stack: { at: number; m: M; clipped: boolean }[] = [];
+  for (let i = 0; i < it.op; i++) {
+    const { op, args, s } = ops[i];
+    if (op === "q") stack.push({ at: s, m, clipped });
+    else if (op === "Q") ({ m, clipped } = stack.pop() ?? { m, clipped });
+    else if (op === "cm") m = mul(args as number[], m);
+    else if (op === "re") {
+      const [x, y, w, h] = args as number[];
+      const [a, b] = [apply(m, x, y), apply(m, x + w, y + h)];
+      whole = Math.min(a[0], b[0]) < 0.6 && Math.min(a[1], b[1]) < 0.6 && Math.max(a[0], b[0]) > model.width - 0.6 && Math.max(a[1], b[1]) > model.height - 0.6;
+    } else if (op === "W" || op === "W*") clipped ||= !whole;
+    else if (PATH_OPS.has(op)) whole = false;
+  }
+  if (!clipped) return here;
+  return stack.filter((x) => !x.clipped).pop() ?? here;
+}
+
+async function writePictures(se: Session, model: PageModel, inp: PageEditInput, prefix: string, mirrored: (id: string, ref: AiPictureRef, cur: ImageNode | null) => boolean): Promise<{ appended: string; why: string | null; changed: boolean }> {
+  const { refs, view, write } = inp.pictures!;
+  const byId = new Map(inp.nodes.map((n) => [n.id, n]));
+  const pn = inp.pdfNode;
+  const k = pn ? model.width / (pn.width || model.width) : 1;
+  const toPdfPx: M = pn ? mul(inv(nodeMatrix(pn.transform)) ?? [1, 0, 0, 1, 0, 0], [k, 0, 0, k, 0, 0]) : [1, 0, 0, 1, 0, 0];
+  let appended = "", why: string | null = null, changed = false;
+  const draw = async (n: SceneNode, unit: string, m: M) => {
+    const owner = ownerOf(se, model, unit);
+    const s = await emitAdded(se, n, owner, mul(toPdfPx, inv(m) ?? [1, 0, 0, 1, 0, 0]));
+    return s ? `\nq /${se.gsName(owner, 1)} gs ${s}Q\n` : "";
+  };
+  const done = new Set<string>();
+  for (const [i, it] of model.analysis.items.entries()) {
+    if (it.kind !== "image" || it.name.startsWith("sh:") || it.hidden) continue;
+    const op = model.analysis.units.get(it.unit)!.ops[it.op];
+    if (view) {
+      se.splice(it.unit, { s: op.s, e: op.e, text: " " });
+      continue;
+    }
+    const id = pictureId(prefix, inp.pageIndex, i, 0);
+    const ref = refs[id];
+    if (!ref) continue;
+    done.add(id);
+    const cur = byId.get(id);
+    const shown = cur?.type === "IMAGE" && cur.visible ? cur : null;
+    if (shown && pictureSig(shown) === ref.sig) {
+      if (ref.pdf) continue;
+      if (!write) {
+        se.report.picturesPending = true;
+        continue;
+      }
+    } else {
+      changed = true;
+      if (!mirrored(id, ref, shown)) why ??= shown ? "engine.ai.why.shape" : "engine.ai.why.delete";
+    }
+    if (shown) {
+      const p = outsideClips(model, it);
+      const text = await draw(shown, it.unit, p.m);
+      if (!text) continue;
+      if (p.at !== op.s) se.splice(it.unit, { s: p.at, e: p.at, text });
+      se.splice(it.unit, { s: op.s, e: op.e, text: p.at === op.s ? text : " " });
+    } else se.splice(it.unit, { s: op.s, e: op.e, text: " " });
+  }
+  // pictures the PDF part has none of: on top of the page
+  for (const [id, ref] of Object.entries(refs)) {
+    if (done.has(id)) continue;
+    const cur = byId.get(id);
+    const shown = cur?.type === "IMAGE" && cur.visible ? cur : null;
+    if (shown && pictureSig(shown) === ref.sig) {
+      if (!write) {
+        se.report.picturesPending = true;
+        continue;
+      }
+    } else {
+      changed = true;
+      if (!mirrored(id, ref, shown)) why ??= shown ? "engine.ai.why.shape" : "engine.ai.why.delete";
+    }
+    if (shown) appended += await draw(shown, "page", model.viewport);
+  }
+  return { appended, why, changed };
+}
+
 // ───────── entry point ─────────
 
 /**
@@ -900,11 +1020,19 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
   reserveNumbers(doc.ctx, firstNew);
   // models first: they must see the untouched objects
   const models = new Map<number, PageModel>();
-  for (const inp of inputs) if (inp.elevated) models.set(inp.pageIndex, modelPage(doc, inp.pageIndex, opts));
+  for (const inp of inputs) if (inp.elevated) models.set(inp.pageIndex, modelPage(doc, inp.pageIndex, { ...opts, splitFrames: inp.rules === undefined || inp.rules >= 3, picturesOut: !!(inp.pictures?.out || inp.pictures?.view) }));
   // edits to mirror into Illustrator's private data (AI files); `aiWhy` = why they cannot be mirrored
   const ai = isIllustratorPdf(doc);
-  const mirror: AiMirror = { texts: [], styles: [], pagePaths: new Map() };
-  let aiWhy = "";
+  const mirror: AiMirror = { texts: [], styles: [], pagePaths: new Map(), moves: [], lines: new Map(), pages: ai ? doc.pageRefs.map((_, i) => pageView(doc, i).view as [number, number, number, number]) : [] };
+  let aiWhy = opts.forView ? "-" : "";
+  // objects dropped on another artboard keep their id there: one move for Illustrator (removed here, added there)
+  const elsewhere = new Map<string, { inp: PageEditInput; n: SceneNode }>();
+  if (ai) for (const inp of inputs) for (const n of inp.nodes) if (n.visible && n.id.startsWith(`ps_${opts.prefix}_`) && !isSurgeonId(n.id, opts.prefix, inp.pageIndex)) elsewhere.set(n.id, { inp, n });
+  const carried = new Set<string>();
+  const spaceOf = (inp: PageEditInput) => {
+    const model = models.get(inp.pageIndex) ?? modelPage(doc, inp.pageIndex, { ...opts, vectors: false });
+    return { page: inp.pageIndex, toPx: makeToPdfPx(inp, model), viewport: model.viewport };
+  };
   const block = (key: string) => (aiWhy ||= t(key));
 
   for (const inp of inputs) {
@@ -915,6 +1043,7 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
     // the file's own paths with a live appearance, written again as added objects (their plain parts)
     const liveOriginals: SceneNode[] = [];
     if (ai) mirror.pagePaths.set(inp.pageIndex, model.analysis.items.flatMap((it) => (it.kind === "path" ? [pdfPoints(it, model)] : [])));
+    if (ai) mirror.lines!.set(inp.pageIndex, model.lines.map((l) => ({ text: plainText(l.node), points: linePoints(l, model) })));
     if (inp.elevated) {
       for (const line of model.lines) {
         const ops = model.analysis.units.get(line.unit)!.ops;
@@ -922,7 +1051,13 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
         if (!cur || cur.type !== "TEXT" || !cur.visible) {
           neutralizeText(se, line, ops);
           se.report.deletedText++;
-          block("engine.ai.why.delete");
+          if (ai) {
+            const there = elsewhere.get(line.id);
+            if (there?.n.type === "TEXT") {
+              if (mirrorText(mirror, model, line, there.n, spaceOf(there.inp))) carried.add(line.id);
+              else block("engine.ai.why.textStyle");
+            } else mirror.moves!.push({ kind: "text", pageIndex: inp.pageIndex, toPage: inp.pageIndex, points: linePoints(line, model), d: null, text: plainText(line.node) });
+          }
           continue;
         }
         if (!textChanged(line.node, cur, toPx)) continue;
@@ -936,8 +1071,7 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
         se.splice(line.unit, { s: etOp.e, e: etOp.e, text });
         se.report.editedText++;
         if (ai) {
-          if (textOnlyChanged(line.node, cur, toPx)) mirror.texts.push({ from: plainText(line.node), to: plainText(cur) });
-          else block("engine.ai.why.textStyle");
+          if (!mirrorText(mirror, model, line, cur, { page: inp.pageIndex, toPx, viewport: model.viewport })) block("engine.ai.why.textStyle");
         }
       }
       for (const v of model.vectors) {
@@ -986,7 +1120,13 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
         if (!cur || cur.type !== "VECTOR" || !cur.visible) {
           se.splice(v.path.unit, { ...range, text: plain ? " " : "n" });
           se.report.deletedVectors++;
-          block("engine.ai.why.delete");
+          if (!ai) continue;
+          const there = elsewhere.get(v.id);
+          if (v.pattern) block(there ? "engine.ai.why.shape" : "engine.ai.why.delete");
+          else if (there?.n.type === "VECTOR") {
+            if (!liveParts(there.n) && mirrorVector(mirror, model, v, there.n, spaceOf(there.inp))) carried.add(v.id);
+            else block("engine.ai.why.shape");
+          } else mirror.moves!.push({ kind: "path", pageIndex: inp.pageIndex, toPage: inp.pageIndex, points: pdfPoints(v.path, model), d: null });
           continue;
         }
         // a live appearance on the file's own path (live corners, aligned stroke, live effects…; core/liveVector.ts):
@@ -1018,20 +1158,8 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
           continue;
         }
         if (ai) {
-          const o = v.node;
-          const sameShape = geomSig(o.contours) === geomSig(cur.contours) && sameTransform(o.transform, cur.transform) && o.fillRule === cur.fillRule;
-          const widthOk = o.strokeWidth > 0 || close(o.strokeWidth, cur.strokeWidth, 1e-3);
-          if (sameShape && widthOk)
-            mirror.styles.push({
-              pageIndex: inp.pageIndex,
-              points: pdfPoints(v.path, model),
-              fill: parseCss(cur.fill),
-              stroke: parseCss(cur.stroke),
-              fillChanged: (o.fill ?? "").toLowerCase() !== (cur.fill ?? "").toLowerCase(),
-              strokeChanged: (o.stroke ?? "").toLowerCase() !== (cur.stroke ?? "").toLowerCase(),
-              widthScale: o.strokeWidth > 0 ? cur.strokeWidth / o.strokeWidth : 1,
-            });
-          else block("engine.ai.why.shape");
+          // (a gradient's place is in Illustrator's data of its own, not in the path's points: moved or changed, the PDF content is the truth)
+          if ((v.pattern && (gradEdit || !sameTransform(v.node.transform, cur.transform))) || !mirrorVector(mirror, model, v, cur, { page: inp.pageIndex, toPx, viewport: model.viewport })) block("engine.ai.why.shape");
         }
         se.splice(v.path.unit, { ...range, text });
         if (v.pattern) se.report.editedVectors++;
@@ -1040,12 +1168,28 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
     }
     // nodes that did not come from this PDF page are appended on top
     let appended = "";
+    if (inp.pictures) {
+      const r = await writePictures(se, model, inp, opts.prefix, (id, ref, cur) => {
+        if (!ai) return true;
+        const there = cur ? undefined : elsewhere.get(id);
+        const n = cur ?? (there?.n.type === "IMAGE" ? there.n : null);
+        if (!mirrorPicture(mirror, model, ref, n, there ? spaceOf(there.inp) : { page: inp.pageIndex, toPx, viewport: model.viewport })) return false;
+        if (there) carried.add(id);
+        return true;
+      });
+      appended += r.appended;
+      if (r.why) block(r.why);
+      if (r.changed) {
+        se.mark(doc.pageRefs[inp.pageIndex]); // (a picture only Illustrator's data had: that data has to change)
+      }
+    }
     const added = [...liveOriginals, ...inp.nodes.filter((n) => n.type !== "PDF" && n.visible && !isSurgeonId(n.id, opts.prefix, inp.pageIndex))];
     const covers = (inp.covers ?? []).filter((c) => c.w > 0 && c.h > 0 && parseCss(c.color));
     if (inp.pdfNode?.crop)
       se.report.skipped.push(t("engine.pdf.edit.cropIgnored"));
     if (added.length || covers.length) {
-      block("engine.ai.why.add");
+      // (those dropped here from another artboard are moves, settled after the last page)
+      if (covers.length || added.some((n) => !elsewhere.has(n.id) || n.type === "PDF")) block("engine.ai.why.add");
       const owner = ownerOf(se, model, "page");
       const vpInv = inv(model.viewport)!;
       const pn = inp.pdfNode;
@@ -1059,8 +1203,10 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
       }
     }
     finishUnits(se, model, appended);
-    if (edited.length) verifyVectors(se, inp.pageIndex, opts, edited);
+    if (edited.length) verifyVectors(se, inp.pageIndex, { ...opts, picturesOut: !!inp.pictures?.out }, edited);
   }
+
+  if ([...elsewhere.keys()].some((id) => !carried.has(id))) block("engine.ai.why.add");
 
   // Omniweave's page data (page-piece dictionary): not an edit of the artwork, so Illustrator's data is not touched for it
   let pieces = 0;
@@ -1084,7 +1230,10 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
         r = { ok: false, reason: (err as Error).message };
       }
       if (r.ok) se.report.illustratorDataUpdated = true;
-      else why = t("engine.ai.why.data", { detail: r.reason });
+      else {
+        why = t(/^only part of a text/.test(r.reason) ? "engine.ai.why.part" : "engine.ai.why.data");
+        se.report.illustratorReason = r.reason;
+      }
     }
     if (why && stripIllustratorData(doc, se)) {
       se.report.illustratorDataRemoved = true;
@@ -1105,6 +1254,126 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
   // the XMP preview picture still shows the old artwork and text: drop it (Illustrator makes a new one when it saves)
   if (full) dropXmpThumbnail(doc);
   return { bytes: full ? writeFull(doc.plain, doc.ctx) : writeIncremental(doc.plain, doc.ctx, se.dirty), report: se.report };
+}
+
+// ───────── edits for Illustrator's data ─────────
+
+interface Space {
+  page: number;
+  toPx: (p: [number, number]) => [number, number];
+  viewport: M;
+}
+
+/** The affine map that takes p[0..2] to q[0..2], or null. */
+function affine3(p: [number, number][], q: [number, number][]): M | null {
+  const f = (a: [number, number][]): M => [a[1][0] - a[0][0], a[1][1] - a[0][1], a[2][0] - a[0][0], a[2][1] - a[0][1], a[0][0], a[0][1]];
+  const i = inv(f(p));
+  return i && inv(f(q)) ? mul(i, f(q)) : null;
+}
+
+/** old page px → new page px, as a map between the pages' PDF user spaces */
+const userMap = (model: PageModel, px: M, to: Space): M | null => {
+  const back = inv(to.viewport);
+  if (!back) return null;
+  const d = mul(mul(model.viewport, px), back);
+  // (a plain move stays one: no scale of 1.0000005 from rounded numbers)
+  if (Math.abs(d[0] - 1) + Math.abs(d[1]) + Math.abs(d[2]) + Math.abs(d[3] - 1) < 5e-6) d.splice(0, 4, 1, 0, 0, 1);
+  return d;
+};
+const still = (d: M, model: PageModel, to: Space) => to.page === model.pageIndex && d.every((v, i) => Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < (i < 4 ? 1e-6 : 1e-3));
+
+/** The corners of a text line's box in PDF user space. */
+const lineMemo = new WeakMap<TextLine, [number, number][]>();
+function linePoints(line: TextLine, model: PageModel): [number, number][] {
+  let p = lineMemo.get(line);
+  if (!p) {
+    const n = line.node, b = inv(model.viewport) ?? ([1, 0, 0, 1, 0, 0] as M);
+    const size = Math.max(...n.paragraphs.flatMap((x) => x.runs.map((r) => r.fontSize)), 1);
+    const h = Math.max(1, n.paragraphs.length) * size * 1.2;
+    p = ([[0, 0], [n.width, 0], [n.width, h], [0, h]] as [number, number][]).map((q) => {
+      const t = applyTransform(n.transform, q);
+      return apply(b, t[0], t[1]);
+    });
+    lineMemo.set(line, p);
+  }
+  return p;
+}
+
+/** A text line edited (its characters) and / or moved, turned or resized: for Illustrator's data. False = something else changed too. */
+function mirrorText(mirror: AiMirror, model: PageModel, line: TextLine, cur: TextNode, to: Space): boolean {
+  const o = line.node;
+  const same = (p: [number, number]) => p;
+  const sizeOf = (n: TextNode) => n.paragraphs.flatMap((p) => p.runs).find((r) => r.text)?.fontSize ?? 12;
+  let k = sizeOf(cur) / sizeOf(o);
+  if (!(k > 0) || Math.abs(k - 1) < 1e-4) k = 1;
+  const at: TextNode = { ...cur, transform: o.transform, ...(k === 1 ? {} : { paragraphs: cur.paragraphs.map((p) => ({ ...p, runs: p.runs.map((r) => ({ ...r, fontSize: r.fontSize / k })) })) }) };
+  const words = textChanged(o, at, same);
+  if (words && !textOnlyChanged(o, at, same)) return false;
+  // the baseline's start, one em along and one em down
+  const corners = (n: TextNode, px: Space["toPx"]): [number, number][] => {
+    const s = sizeOf(n);
+    return ([[0, BASELINE * s], [s, BASELINE * s], [0, (BASELINE + 1) * s]] as [number, number][]).map((q) => {
+      const t = applyTransform(n.transform, q);
+      return px([t[0], t[1]]);
+    });
+  };
+  const px = affine3(corners(o, same), corners(cur, to.toPx));
+  const d = px && userMap(model, px, to);
+  if (!d) return false;
+  if (words) mirror.texts.push({ from: plainText(o), to: plainText(cur) });
+  if (!still(d, model, to)) mirror.moves!.push({ kind: "text", pageIndex: model.pageIndex, toPage: to.page, points: linePoints(line, model), d, text: plainText(o) });
+  return true;
+}
+
+/** A path recoloured and / or moved, turned or resized: for Illustrator's data. False = reshaped or something else. */
+function mirrorVector(mirror: AiMirror, model: PageModel, v: VectorItem, cur: VectorNode, to: Space): boolean {
+  const o = v.node;
+  if (geomSig(o.contours) !== geomSig(cur.contours) || o.fillRule !== cur.fillRule) return false;
+  if (!(o.strokeWidth > 0 || close(o.strokeWidth, cur.strokeWidth, 1e-3))) return false;
+  const corners = (n: VectorNode, px: Space["toPx"]): [number, number][] =>
+    ([[0, 0], [100, 0], [0, 100]] as [number, number][]).map((q) => {
+      const t = applyTransform(n.transform, q);
+      return px([t[0], t[1]]);
+    });
+  const px = affine3(corners(o, (p) => p), corners(cur, to.toPx));
+  const d = px && userMap(model, px, to);
+  if (!d) return false;
+  const points = pdfPoints(v.path, model);
+  const fillChanged = (o.fill ?? "").toLowerCase() !== (cur.fill ?? "").toLowerCase();
+  const strokeChanged = (o.stroke ?? "").toLowerCase() !== (cur.stroke ?? "").toLowerCase();
+  const widthScale = o.strokeWidth > 0 ? cur.strokeWidth / o.strokeWidth : 1;
+  if (fillChanged || strokeChanged || Math.abs(widthScale - 1) > 1e-6) mirror.styles.push({ pageIndex: model.pageIndex, points, fill: parseCss(cur.fill), stroke: parseCss(cur.stroke), fillChanged, strokeChanged, widthScale });
+  if (!still(d, model, to)) mirror.moves!.push({ kind: "path", pageIndex: model.pageIndex, toPage: to.page, points, d });
+  return true;
+}
+
+/** A picture moved, turned, resized (cur) or deleted (null): for Illustrator's data. False = its crop or look changed. */
+function mirrorPicture(mirror: AiMirror, model: PageModel, ref: AiPictureRef, cur: ImageNode | null, to: Space): boolean {
+  // (the signature says how it was: pictureSig)
+  const [asset, w, h, x, y, rotation, scale, scaleY, crop, opacity, blend] = ref.sig.split("|");
+  const b = inv(model.viewport);
+  const t0: Transform = { x: +x, y: +y, rotation: +rotation, scale: +scale, scaleY: +scaleY };
+  const corners = (t: Transform, W: number, H: number, px: Space["toPx"]) =>
+    ([[0, 0], [W, 0], [0, H], [W, H]] as [number, number][]).map((q) => {
+      const p = applyTransform(t, q);
+      return px([p[0], p[1]]);
+    });
+  const was = corners(t0, +w, +h, (p) => p);
+  if (!b || ![...was.flat()].every(Number.isFinite)) return false;
+  const move = { kind: "picture" as const, pageIndex: model.pageIndex, points: was.map((p) => apply(b, p[0], p[1])), cropped: !!crop };
+  if (!cur) {
+    mirror.moves!.push({ ...move, toPage: model.pageIndex, d: null });
+    return true;
+  }
+  const c0 = crop ? crop.split(",").map(Number) : null, c = cur.crop;
+  const part = (v: number, all: number) => v / (all || 1);
+  const sameCrop = c0 ? !!c && [[c.x, c0[0]], [c.w, c0[2]]].every(([p, q]) => Math.abs(part(p, cur.width) - part(q, +w)) < 1e-4) && [[c.y, c0[1]], [c.h, c0[3]]].every(([p, q]) => Math.abs(part(p, cur.height) - part(q, +h)) < 1e-4) : !c;
+  if (cur.assetId !== asset || !sameCrop || Math.abs((cur.opacity ?? 1) - +opacity) > 1e-3 || String(cur.blendMode) !== blend) return false;
+  const px = affine3(was, corners(cur.transform, cur.width, cur.height, to.toPx));
+  const d = px && userMap(model, px, to);
+  if (!d) return false;
+  mirror.moves!.push({ ...move, toPage: to.page, d });
+  return true;
 }
 
 /** Path points (anchors and control points) in PDF default user space. */

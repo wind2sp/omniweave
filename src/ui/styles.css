@@ -46,6 +46,7 @@
   --bg-2: #242528;
   --bg-3: #2d2e32;
   --bg-4: #38393e;
+  --pasteboard: #535353; /* around artboards (design mode): Illustrator's canvas grey */
   --workspace: #18191b; /* pasteboard around pages: a step below the panels so white pages read as paper */
   --line: #2a2b2f; /* hairline between regions */
   --line-2: #37383d; /* control outline */
@@ -169,6 +170,7 @@
   --bg-2: #ffffff;
   --bg-3: #ebebed;
   --bg-4: #dfe0e3;
+  --pasteboard: #b8b8b8;
   --workspace: #d5d6d9; /* pasteboard: white pages need a mid-light grey around them (Word, InDesign) */
   --line: #dadbde;
   --line-2: #c9cace;

@@ -23,7 +23,9 @@ import { useT } from "../../i18n";
 import { marginsOf, toUnit } from "../../core/pageSetup";
 import { ClipSwitch, GroupProps, usePickedGroup } from "./GroupPanels";
 import { GroupEffects, NodeEffects } from "../style/EffectsSection";
-import { PROFILES, useCadScreenNow, useEditMode } from "../editModes";
+import { useArtwork, useCadScreenNow, useEditMode, useProfile } from "../editModes";
+import { unitFor } from "../aids";
+import { PX_PER } from "../../core/units";
 import { CadProps } from "../cad/lazy";
 import { DocPropsTab } from "./DocProps";
 import { AppearanceSection, DesignStrokeSection, SymbolsSection } from "./DesignAppearance";
@@ -60,15 +62,32 @@ function TextInput({ value, onCommit, ariaLabel }: { value: string; onCommit: (v
 
 // ───────── page properties ─────────
 
+/** A length field of the page's unit (the ruler's): mm on artboards of print size and documents, cm on slides, px else. */
+function lengthField(page: Page | undefined, min = -Infinity, max = Infinity) {
+  const u = page?.source?.cad ? "px" : unitFor(page);
+  const k = 1 / PX_PER[u]; // (toUnit rounds)
+  const precision = u === "px" ? 1 : 2;
+  const r = (v: number) => (isFinite(v) ? Math.ceil(v * k * 100 - 1e-6) / 100 : v);
+  return { unit: u as string, scale: k, precision, step: u === "cm" || u === "in" ? 0.1 : 1, min: r(min), max: r(max) };
+}
+/** A line's width: points where lengths are printed ones (Illustrator, PowerPoint, Word), px on screen designs. */
+const strokeField = (page: Page | undefined) => (page?.source?.cad || unitFor(page) === "px" ? { unit: "px", scale: 1, max: 200 } : { unit: "pt", scale: 0.75, max: 150 });
+const usePage = () => useStore((s) => s.doc.pages.find((p) => p.id === s.pageId) ?? s.doc.masters.find((p) => p.id === s.pageId));
+
 function PageProps({ page }: { page: Page }) {
   const masters = useStore((s) => s.doc.masters);
   const isMaster = page.kind === "MASTER";
   const kinds: PageKind[] = ["DESIGN", "DOCUMENT", "SLIDE", "PDF"];
   const t = useT();
   const [lock, toggleLock] = useAspectLock();
+  // artwork (Illustrator): the page is an artboard, measured in millimetres; no slide master, page kind or animation rows
+  const art = useArtwork();
+  // a picture (Photoshop) has no slide master, page kind or animations either
+  const plain = useEditMode() === "IMAGE" || art;
+  const size = lengthField(page, 16, 16384);
   return (
     <>
-      <Section title={isMaster ? t("dock.props.master") : t("dock.pages.title")}>
+      <Section title={isMaster ? t("dock.props.master") : t(art ? "design.board.panel" : "dock.pages.title")}>
         <Field label={t("dock.props.name")} wide>
           <TextInput value={page.name} ariaLabel={t("dock.props.pageName")} onCommit={(v) => setPageProps({ name: v })} />
         </Field>
@@ -76,8 +95,8 @@ function PageProps({ page }: { page: Page }) {
           <SizeRow
             on={lock}
             onToggle={toggleLock}
-            w={<NumField label="W" tip={t("dock.width")} value={page.width} min={16} max={16384} unit="px" width={0} live={pageLive<number>((p, v) => { p.width = v; if (lock) p.height = keepRatio(v, page.width, page.height, 16, 16384, 1); }, t("dock.props.pageSize"))} />}
-            h={<NumField label="H" tip={t("dock.height")} value={page.height} min={16} max={16384} unit="px" width={0} live={pageLive<number>((p, v) => { p.height = v; if (lock) p.width = keepRatio(v, page.height, page.width, 16, 16384, 1); }, t("dock.props.pageSize"))} />}
+            w={<NumField label="W" tip={t("dock.width")} value={page.width} {...size} width={0} live={pageLive<number>((p, v) => { p.width = v; if (lock) p.height = keepRatio(v, page.width, page.height, 16, 16384, 1); }, t("dock.props.pageSize"))} />}
+            h={<NumField label="H" tip={t("dock.height")} value={page.height} {...size} width={0} live={pageLive<number>((p, v) => { p.height = v; if (lock) p.width = keepRatio(v, page.height, page.width, 16, 16384, 1); }, t("dock.props.pageSize"))} />}
           />
         </div>
         <div className="preset-row">
@@ -112,12 +131,12 @@ function PageProps({ page }: { page: Page }) {
         <Field label={t("dock.background")}>
           <ColorField value={page.background} showHex live={pageLive<string>((p, v) => (p.background = v), t("dock.props.bgColor"))} />
         </Field>
-        {!isMaster && (
+        {!isMaster && !plain && (
           <Field label={t("dock.props.kind")}>
             <Select<PageKind> value={page.kind} options={kinds.map((k) => ({ value: k, label: KIND_META[k].label }))} onChange={(v) => setPageProps({ kind: v })} />
           </Field>
         )}
-        {!isMaster && (
+        {!isMaster && !plain && (
           <Field label={t("dock.props.master")}>
             <Select
               value={page.masterId ?? "__none"}
@@ -141,8 +160,12 @@ function PageProps({ page }: { page: Page }) {
         <dl className="info-list">
           <dt>{t("dock.props.objects")}</dt>
           <dd>{t("dock.count", { n: page.nodes.length })}</dd>
-          <dt>{t("dock.props.animations")}</dt>
-          <dd>{t("dock.count", { n: page.animations.length })}</dd>
+          {!plain && (
+            <>
+              <dt>{t("dock.props.animations")}</dt>
+              <dd>{t("dock.count", { n: page.animations.length })}</dd>
+            </>
+          )}
           <dt>{t("dock.props.ratio")}</dt>
           <dd>{(page.width / page.height).toFixed(3)}</dd>
         </dl>
@@ -161,6 +184,7 @@ export function NodeProps({ nodes }: { nodes: SceneNode[] }) {
   const kinds = [...new Set(nodes.map((x) => x.type))];
   const t = useT();
   const design = useEditMode() === "DESIGN";
+  const len = lengthField(usePage());
   return (
     <>
       <Section title={multi ? t("dock.props.selected", { n: nodes.length }) : NODE_KIND_LABEL[n.type]} actions={<Icon name={kinds.length === 1 ? NODE_ICON[n.type] : "layers"} size={14} />}>
@@ -170,8 +194,8 @@ export function NodeProps({ nodes }: { nodes: SceneNode[] }) {
           </Field>
         )}
         <div className="grid2">
-          <NumField label="X" tip={t("dock.props.xPos")} value={sameT("x")} precision={1} unit="px" width={0} live={nodeLive<number>(t("dock.props.position"), (x, v) => (x.transform.x = v))} />
-          <NumField label="Y" tip={t("dock.props.yPos")} value={sameT("y")} precision={1} unit="px" width={0} live={nodeLive<number>(t("dock.props.position"), (x, v) => (x.transform.y = v))} />
+          <NumField label="X" tip={t("dock.props.xPos")} value={sameT("x")} {...len} width={0} live={nodeLive<number>(t("dock.props.position"), (x, v) => (x.transform.x = v))} />
+          <NumField label="Y" tip={t("dock.props.yPos")} value={sameT("y")} {...len} width={0} live={nodeLive<number>(t("dock.props.position"), (x, v) => (x.transform.y = v))} />
           <NumField icon="rotate" tip={t("dock.props.rotation")} value={sameT("rotation")} min={-360} max={360} precision={1} unit="°" width={0} live={nodeLive<number>(t("dock.props.rotation"), (x, v) => (x.transform.rotation = v))} />
           <NumField label={t("dock.props.scale")} tip={t("dock.props.scale")} value={sameT("scale")} scale={100} min={1} max={5000} unit="%" width={0} live={nodeLive<number>(t("dock.props.scale"), (x, v) => (x.transform.scale = v))} />
           {!multi && <SizeFields node={n} />}
@@ -222,6 +246,7 @@ function SizeFields({ node }: { node: SceneNode }) {
   const [lock, toggleLock] = useAspectLock();
   // a text box's height follows its text, so the chain has nothing to keep there
   const text = node.type === "TEXT";
+  const len = lengthField(usePage(), 1);
   const plain = (dim: "w" | "h") => ({ set: (v: number) => setSelectedSize(dim, v, lock && !text) });
   const t = useT();
   return (
@@ -229,8 +254,8 @@ function SizeFields({ node }: { node: SceneNode }) {
       on={lock && !text}
       onToggle={toggleLock}
       disabled={text}
-      w={<NumField label="W" tip={t("dock.props.widthOnPage")} value={Math.round(sz.w * 10) / 10} min={1} precision={1} unit="px" width={0} live={plain("w")} />}
-      h={<NumField label="H" tip={text ? t("dock.props.textHeight") : t("dock.props.heightOnPage")} value={Math.round(sz.h * 10) / 10} min={1} precision={1} unit="px" width={0} disabled={text} live={plain("h")} />}
+      w={<NumField label="W" tip={t("dock.props.widthOnPage")} value={sz.w} {...len} width={0} live={plain("w")} />}
+      h={<NumField label="H" tip={text ? t("dock.props.textHeight") : t("dock.props.heightOnPage")} value={sz.h} {...len} width={0} disabled={text} live={plain("h")} />}
     />
   );
 }
@@ -241,6 +266,7 @@ function TypeProps({ node }: { node: SceneNode }) {
   useStore((s) => s.tool);
   useMeshPick();
   const meshColor = pickedMeshColor(node);
+  const page = usePage();
   const t = useT();
   switch (node.type) {
     case "VECTOR":
@@ -255,7 +281,7 @@ function TypeProps({ node }: { node: SceneNode }) {
             <ColorField value={node.stroke} showHex live={nodeLive<string>(t("dock.props.strokeColor"), (x, v) => (x.stroke = v))} onNone={() => updateSelected(t("dock.props.noStroke"), (x) => (x.stroke = null))} />
           </Field>
           <Field label={t("dock.props.strokeWidth")}>
-            <NumField icon="minus" tip={t("dock.props.strokeWidth")} value={node.strokeWidth} min={0} max={200} step={0.5} precision={1} unit="px" width={0} live={nodeLive<number>(t("dock.props.strokeWidth"), (x, v) => (x.strokeWidth = v))} />
+            <NumField icon="minus" tip={t("dock.props.strokeWidth")} value={node.strokeWidth} min={0} step={0.5} precision={2} {...strokeField(page)} width={0} live={nodeLive<number>(t("dock.props.strokeWidth"), (x, v) => (x.strokeWidth = v))} />
           </Field>
           <Field label={t("dock.props.fillRule")}>
             <Seg
@@ -502,7 +528,7 @@ export function RightDock() {
   const mode = useEditMode();
   // a drawing: AutoCAD's Properties palette (general · geometry in drawing units)
   const cadOn = useCadScreenNow();
-  const anim = PROFILES[mode].animations && !cadOn;
+  const anim = useProfile().animations;
   const want = useUI((s) => s.rightTab);
   const doc = mode === "DOCUMENT";
   // the review pane (메모·변경 내용): documents with comments or tracked changes, and every document page (stage 2:

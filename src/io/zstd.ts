@@ -511,10 +511,11 @@ export function xxh64(b: Uint8Array): bigint {
 /**
  * Decompress one or more zstd frames (skippable frames are skipped). Throws on malformed input, on dictionary
  * frames, on a wrong content size or checksum, and when the output would pass `maxOutput` bytes.
+ * `stopAt`: only the beginning is wanted — stops (unchecked) at the end of the block that reaches that many bytes.
  */
-export function zstdDecompress(src: Uint8Array, maxOutput = ZSTD_MAX_OUTPUT): Uint8Array {
+export function zstdDecompress(src: Uint8Array, maxOutput = ZSTD_MAX_OUTPUT, stopAt = Infinity): Uint8Array {
   if (!src.length) fail("empty input");
-  const out = new Out(src.length * 4, maxOutput);
+  const out = new Out(Math.min(src.length * 4, stopAt + MAX_BLOCK), maxOutput);
   let p = 0;
   while (p < src.length) {
     if (p + 4 > src.length) fail("trailing bytes after the last frame");
@@ -576,6 +577,7 @@ export function zstdDecompress(src: Uint8Array, maxOutput = ZSTD_MAX_OUTPUT): Ui
         decodeBlock(src, p, p + size, out, fs, frameStart);
         p += size;
       } else fail("reserved block type");
+      if (out.n >= stopAt) return out.buf.slice(0, out.n);
       if (last) break;
     }
     if (fcs >= 0 && out.n - frameStart !== fcs) fail("content size mismatch");

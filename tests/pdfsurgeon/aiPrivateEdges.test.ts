@@ -81,7 +81,7 @@ describe("Illustrator private data — hard cases", () => {
     expect(textDoc(await native(r2.bytes)).includes(utf16be(to2.replace("끝", "끝2") + "\r"))).toBe(true);
     const r3 = await edit(r.bytes, editLine(/^Point \(a\)/, (s) => s.replace("끝", "끝2")));
     expect(r3.report.illustratorDataRemoved).toBe(true);
-    expect(r3.report.illustratorNote).toMatch(/text not found/);
+    expect(r3.report.illustratorReason).toMatch(/text not found/);
   });
 
   it("ASCII85 lines never split the end mark '~>' (Illustrator 31 then opened an EMPTY document)", () => {
@@ -192,7 +192,7 @@ describe("Illustrator private data — hard cases", () => {
     const spot = await edit(cmyk, nthVector(6, (v) => ({ ...v, fill: "#ff0000" })));
     expect(spot.report.illustratorDataUpdated).toBe(false);
     expect(spot.report.illustratorDataRemoved).toBe(true);
-    expect(spot.report.illustratorNote).toMatch(/plain colour/);
+    expect(spot.report.illustratorReason).toMatch(/plain colour/);
   });
 
   it("paths with identical geometry: the colour edit never lands on the wrong twin", async () => {
@@ -207,7 +207,7 @@ describe("Illustrator private data — hard cases", () => {
       const r = await edit(twins, nthVector(k, (v) => ({ ...v, fill: "#ffff00" })));
       expect(r.report.illustratorDataUpdated, `twin ${k}`).toBe(false);
       expect(r.report.illustratorDataRemoved, `twin ${k}`).toBe(true);
-      expect(r.report.illustratorNote).toMatch(/more than once/);
+      expect(r.report.illustratorReason).toMatch(/more than once/);
     }
   });
 
@@ -237,7 +237,7 @@ describe("Illustrator private data — hard cases", () => {
     expect(s.includes("xmpGImg:image")).toBe(false);
     expect(latin1(text).includes("xmpGImg:image")).toBe(true);
     // the fallback path too
-    const f = await edit(layers, nthVector(0, (v) => ({ ...v, transform: { ...v.transform, x: v.transform.x + 10 } })));
+    const f = await edit(layers, nthVector(0, (v) => ({ ...v, contours: v.contours.map((c) => ({ ...c, nodes: c.nodes.map((p, k) => (k ? p : { ...p, anchor: [p.anchor[0] + 9, p.anchor[1] + 4] as [number, number] })) })) })));
     expect(f.report.illustratorDataRemoved).toBe(true);
     expect(latin1(f.bytes).includes("xmpGImg:image")).toBe(false);
     expect(latin1(f.bytes).includes("AIPrivateData")).toBe(false);

@@ -2,6 +2,7 @@
 // 90° rotation, lock / hide, insert image / table / media / symbol, merge down and rasterize, find & replace,
 // and page extract / split. Every document change is one store.commit (one undo step).
 
+import { isBoard } from "./artboards";
 import { docHooks } from "./editModes";
 import { mergeRasterTiles, simpleRaster } from "../core/image/merge";
 import { dissolveReady, loadDissolveField } from "../core/style/blend";
@@ -165,7 +166,7 @@ export function pasteOnAllArtboards(): number {
     return 0;
   }
   const cur = currentPage();
-  const pages = s.doc.pages.filter((p) => p.kind === "DESIGN" || p.id === cur?.id);
+  const pages = s.doc.pages.filter((p) => isBoard(p) || p.id === cur?.id);
   let n = 0;
   for (const p of pages) n += pasteClipboard(true, undefined, p.id === cur?.id ? undefined : p.id);
   return n;

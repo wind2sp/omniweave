@@ -42,7 +42,7 @@ const MIN_PX = 16, MAX_PX = 16384;
 /** colour family for a file-format badge */
 function badgeTone(fmt: string): string {
   if (fmt === "omw") return "b-omw";
-  if (fmt === "pdf" || fmt === "ai") return "b-pdf";
+  if (fmt === "pdf") return "b-pdf";
   if (["docx", "doc", "hwp", "hwpx", "txt", "md", "html", "rtf", "odt"].includes(fmt)) return "b-doc";
   if (["pptx", "ppt", "key", "odp"].includes(fmt)) return "b-slide";
   if (["xlsx", "xls", "csv", "ods"].includes(fmt)) return "b-sheet";

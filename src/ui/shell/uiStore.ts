@@ -25,6 +25,8 @@ interface UIState {
   uiScale: UIScale;
   leftOpen: boolean;
   rightOpen: boolean;
+  /** a worksheet is on screen: whether the right dock was open on the pages before it (Excel opens with no side panes) */
+  rightBefore: boolean | null;
   leftW: number;
   rightW: number;
   leftTab: LeftTab;
@@ -82,7 +84,7 @@ export interface SnapTo {
 export const DEFAULT_SNAP_TO: SnapTo = { grid: true, guides: true, page: true, objects: true, spacing: true };
 
 const KEY = "omniweave.ui.v1";
-const PERSIST: (keyof UIState)[] = ["theme", "uiScale", "leftOpen", "rightOpen", "leftW", "rightW", "leftTab", "rightTab", "rulers", "guides", "guidesLocked", "grid", "snap", "snapTo", "rulerUnit", "grids", "alignRef", "devInfo", "aspectLock", "reviewAuthor", "autoSave"];
+const PERSIST: (keyof UIState)[] = ["theme", "uiScale", "leftOpen", "rightOpen", "rightBefore", "leftW", "rightW", "leftTab", "rightTab", "rulers", "guides", "guidesLocked", "grid", "snap", "snapTo", "rulerUnit", "grids", "alignRef", "devInfo", "aspectLock", "reviewAuthor", "autoSave"];
 const UNIT_VALUES = ["auto", "px", "mm", "cm", "pt", "in"];
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
 
@@ -113,7 +115,8 @@ export const useUI = create<UIState>((set) => ({
   theme: saved.theme === "light" ? "light" : "dark",
   uiScale: UI_SCALES.some((x) => x.id === saved.uiScale) ? (saved.uiScale as UIScale) : "normal",
   leftOpen: saved.leftOpen ?? true,
-  rightOpen: saved.rightOpen ?? true,
+  rightOpen: saved.rightBefore ?? saved.rightOpen ?? true,
+  rightBefore: null,
   leftW: clampW(saved.leftW, 240),
   rightW: clampW(saved.rightW, 280),
   leftTab: saved.leftTab === "layers" ? "layers" : "pages",

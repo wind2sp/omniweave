@@ -20,7 +20,8 @@ import { sectionsOf } from "../../core/slides";
 import { addSection, newSlide, toggleHidden, usePagePick, useSlideUI } from "../slideActions";
 import { SectionHeader } from "./SlideMode";
 import { t, useT } from "../../i18n";
-import { useEditMode, useProfile } from "../editModes";
+import { useArtwork, useEditMode, useProfile } from "../editModes";
+import { addBoardBeside } from "../artboards";
 import { DocNav } from "./DocNav";
 import { LayerBar, LayerThumb, soloLayer } from "./LayerExtras";
 import { CadLayerManager } from "../cad/lazy";
@@ -142,6 +143,8 @@ const PageRow = memo(function PageRow({ page, index, count, active, isMaster, th
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const picked = usePagePick((st) => st.ids.includes(page.id));
   const meta = KIND_META[page.kind];
+  const art = useArtwork();
+  const mode = useEditMode();
   // landscape fills the card; portrait pages are capped in height so the list stays scannable
   const w = Math.round(page.width >= page.height ? thumbW : Math.min(thumbW, (150 * page.width) / page.height));
   const ref = useRef<HTMLDivElement>(null);
@@ -238,10 +241,11 @@ const PageRow = memo(function PageRow({ page, index, count, active, isMaster, th
       <div className="page-card">
         <div className="thumb-frame">
           <Thumb page={page} width={w} />
-          <span className={cx("kind-badge", meta.cls)}>
+          {/* (the kind only where it is not the obvious one: every page of a deck is a slide) */}
+          {!art && mode !== "IMAGE" && !(mode === "SLIDE" && page.kind === "SLIDE") && <span className={cx("kind-badge", meta.cls)}>
             <Icon name={meta.icon} size={12} />
             {meta.label}
-          </span>
+          </span>}
         </div>
         <div className="page-meta">
           <span className="page-name" title={page.name}>
@@ -276,6 +280,7 @@ function PagesTab() {
   const leftW = useUI((s) => s.leftW);
   const [mastersOpen, setMastersOpen] = useState(true);
   const showMasters = useProfile().masters;
+  const art = useArtwork();
   const uiK = uiScaleFactor(useUI((s) => s.uiScale)); // the dock is drawn leftW × UI scale wide
   const thumbW = Math.max(120, Math.round((leftW - 46) * uiK));
   const t = useT();
@@ -289,7 +294,7 @@ function PagesTab() {
 
   return (
     <div className="dock-body">
-      <div className="dock-scroll" role="listbox" aria-label={t("dock.pages.title")}>
+      <div className="dock-scroll" role="listbox" aria-label={t(art ? "design.board.panel" : "dock.pages.title")}>
         {slides && pages.some((p) => p.section !== undefined)
           ? sectionsOf(pages).map((sec) => (
               <div key={sec.pages[0].id} className="sec-group">
@@ -325,7 +330,13 @@ function PagesTab() {
             <span>{t("slide.new")}</span>
           </button>
         )}
-        {!slides && <Menu
+        {art && (
+          <button type="button" className="btn btn-ghost" onClick={addBoardBeside}>
+            <Icon name="plus" size={14} />
+            <span>{t("design.board.hist.add")}</span>
+          </button>
+        )}
+        {!slides && !art && <Menu
           className="btn btn-ghost"
           tip={t("dock.pages.add")}
           button={
@@ -342,7 +353,7 @@ function PagesTab() {
           ]}
         />}
         <IconBtn icon="organize" tip={t("dock.pages.organize")} onClick={openOrganizer} />
-        <span className="foot-info">{t("dock.pages.count", { n: pages.length })}</span>
+        <span className="foot-info">{t(art ? "dock.count" : "dock.pages.count", { n: pages.length })}</span>
       </footer>
     </div>
   );
@@ -698,10 +709,12 @@ function PagesLayersDock() {
   const t = useT();
   // image mode: layers come first (Photoshop); slides call their pages slides
   const mode = useEditMode();
+  // artwork (Illustrator): its pages are artboards, and the layers come first
+  const art = useArtwork();
   const pagesBtn = (
     <button key="pages" type="button" role="tab" aria-selected={tab === "pages"} className={cx("dock-tab", tab === "pages" && "on")} onClick={() => set({ leftTab: "pages" })}>
       <Icon name={mode === "SLIDE" ? "slide" : "pages"} size={14} />
-      <span className="dock-tab-label" title={t("dock.pages.title")}>{mode === "SLIDE" ? t("docmode.slides") : t("dock.pages.title")}</span> <span className="count">{nPages}</span>
+      <span className="dock-tab-label" title={t(art ? "design.board.panel" : "dock.pages.title")}>{mode === "SLIDE" ? t("docmode.slides") : t(art ? "design.board.panel" : "dock.pages.title")}</span> <span className="count">{nPages}</span>
     </button>
   );
   const layersBtn = (
@@ -713,7 +726,7 @@ function PagesLayersDock() {
   return (
     <aside className="dock dock-left" aria-label={t("dock.left.label")}>
       <div className="dock-tabs" role="tablist">
-        {mode === "IMAGE" ? [layersBtn, pagesBtn] : [pagesBtn, layersBtn]}
+        {mode === "IMAGE" || art ? [layersBtn, pagesBtn] : [pagesBtn, layersBtn]}
         <span className="dock-tabs-spacer" />
         <IconBtn icon="panelLeft" size="sm" tip={t("dock.collapse")} kbd="Ctrl+Alt+1" onClick={() => set({ leftOpen: false })} />
       </div>

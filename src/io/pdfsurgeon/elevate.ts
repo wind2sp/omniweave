@@ -44,6 +44,14 @@ export interface ElevateOptions {
   prefix: string;
   /** "auto": only on pages with Illustrator data (AI files); true/false force it */
   vectors?: boolean | "auto";
+  /**
+   * Illustrator pages: text boxes side by side stay apart (a gap wider than an em ends the line). Off for pages
+   * elevated under rules 2, whose node ids count the joined lines and whose CMYK colours were converted plainly
+   * (index.ts ENGINE_VERSION). Default on.
+   */
+  splitFrames?: boolean;
+  /** the page's pictures are objects too (aiPictures.ts): what is under them does not stay in the background for them */
+  picturesOut?: boolean;
   /** above this many paths a page keeps its vectors in the background */
   maxVectors?: number;
 }
@@ -62,6 +70,8 @@ export interface PageModel {
 
 export const textId = (prefix: string, page: number, i: number) => `ps_${prefix}_${page}_t${i}`;
 export const vectorId = (prefix: string, page: number, i: number) => `ps_${prefix}_${page}_v${i}`;
+/** A picture placed from Illustrator's native data (aiPictures.ts): `item` = the PDF picture it stands for, -1 = none (then `k` counts). */
+export const pictureId = (prefix: string, page: number, item: number, k: number) => `ps_${prefix}_${page}_${item < 0 ? `n${k}` : `i${item}`}`;
 export const isSurgeonId = (id: string, prefix: string, page: number) => id.startsWith(`ps_${prefix}_${page}_`);
 
 /**
@@ -198,7 +208,7 @@ export function modelPage(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptio
     notes.push(t("engine.pdf.edit.contentUnreadable", { error: (e as Error).message }));
     content = new Uint8Array(0);
   }
-  const analysis = analyzePage(doc, vp.m, pageResources(doc, pageIndex), content, hiddenOcgs(doc));
+  const analysis = analyzePage(doc, vp.m, pageResources(doc, pageIndex), content, hiddenOcgs(doc), opts.splitFrames === false);
   notes.push(...analysis.notes);
   const sharedForms = formsShared(doc);
   const editableUnit = (key: string) => {
@@ -208,12 +218,13 @@ export function modelPage(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptio
   // text an image painted later covers (Illustrator's PDF copy: a caption under its own raster preview) is not seen
   // on the page: elevated, it would be drawn above that image — it stays in the background, where it was
   const pictures = analysis.items.map((x, k) => [x, k] as const).filter(([x]) => x.kind === "image" && !x.hidden && !x.name.startsWith("sh:"));
-  const lines = buildLines(analysis, editableUnit, opts.prefix, pageIndex, vp.width).filter((l) => {
+  const aiPage = hasIllustratorData(doc, pageIndex) || illustratorMarked(doc);
+  const lines = buildLines(analysis, editableUnit, opts.prefix, pageIndex, vp.width, aiPage && opts.splitFrames !== false ? 1 : 2.5).filter((l) => {
     const gs = l.shows.flatMap((s) => s.glyphs);
     if (!pictures.length || !gs.length) return true;
     const box = { x0: Math.min(...gs.map((g) => g.x0)), y0: Math.min(...gs.map((g) => g.y0)), x1: Math.max(...gs.map((g) => g.x1)), y1: Math.max(...gs.map((g) => g.y1)) };
     const first = Math.min(...l.shows.map((s) => analysis.items.indexOf(s)));
-    return !pictures.some(([x, k]) => k > first && x.kind === "image" && overlaps(imageBox(x.base), box));
+    return opts.picturesOut || !pictures.some(([x, k]) => k > first && x.kind === "image" && overlaps(imageBox(x.base), box));
   });
   const wantVectors = opts.vectors === true || (opts.vectors !== false && (hasIllustratorData(doc, pageIndex) || illustratorMarked(doc)));
   let vectors: VectorItem[] = [];
@@ -304,7 +315,7 @@ export function modelPage(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptio
           keep.add(k);
           above.push(bx);
         }
-      } else if (x.kind === "image" ? !x.hidden : x.kind === "text" ? true : x.kind === "path" && !x.clip && x.paintOp !== "n" && !x.hidden) above.push(bx);
+      } else if (x.kind === "image" ? !x.hidden && !(opts.picturesOut && !x.name.startsWith("sh:")) : x.kind === "text" ? true : x.kind === "path" && !x.clip && x.paintOp !== "n" && !x.hidden) above.push(bx);
     }
     const paths = analysis.items.map((x, k) => [x, k] as const).filter(([x, k]) => elevatable(x, k) && !keep.has(k));
     const max = opts.maxVectors ?? 3000;
@@ -359,7 +370,7 @@ function frame(ref: TextShow) {
   return (x: number, y: number) => ({ along: (x - ox) * ux + (y - oy) * uy, across: -(x - ox) * uy + (y - oy) * ux });
 }
 
-function buildLines(a: PageAnalysis, editable: (unit: string) => boolean, prefix: string, page: number, pageW: number): TextLine[] {
+function buildLines(a: PageAnalysis, editable: (unit: string) => boolean, prefix: string, page: number, pageW: number, maxGap: number): TextLine[] {
   const groups: TextShow[][] = [];
   let cur: TextShow[] = [];
   let end = 0;
@@ -373,7 +384,7 @@ function buildLines(a: PageAnalysis, editable: (unit: string) => boolean, prefix
       const sameDir = Math.abs(angleOf(it.start) - angleOf(head.start)) < 0.02;
       const sameLine = Math.abs(p0.across) < Math.max(sizePxOf(head), size) * 0.35;
       const gap = p0.along - end;
-      if (it.unit === head.unit && sameDir && sameLine && gap > -size * 0.5 && gap < size * 2.5) {
+      if (it.unit === head.unit && sameDir && sameLine && gap > -size * 0.5 && gap < size * maxGap) {
         cur.push(it);
         end = Math.max(end, pos(it.glyphs[it.glyphs.length - 1].x1, it.glyphs[it.glyphs.length - 1].y1).along);
         continue;
@@ -400,14 +411,20 @@ function textLine(shows: TextShow[], id: string, pageW: number): TextLine {
   let lastCh = "";
   // where each text run ends along the line in the PDF (to match its width in the editing font, below)
   const runEnd: number[] = [];
+  // each run's width in its own font without the PDF's character and word spacing
+  const natural: number[] = [];
   const lineStart = pos(head.glyphs[0].x0, head.glyphs[0].y0).along;
   for (const s of shows) {
     let piece = "";
+    let nat = 0;
+    const th = ((s.tz || 100) / 100) * Math.hypot(s.start[0], s.start[1]);
     for (const g of s.glyphs) {
       const p = pos(g.x0, g.y0);
       const sz = sizePxOf(s);
+      nat += Math.hypot(g.x1 - g.x0, g.y1 - g.y0) - (s.tc + (g.ch === " " && !s.font.composite ? s.tw : 0)) * th;
       if (lastEnd != null && p.along - lastEnd > sz * 0.2 && !/\s$/.test(lastCh) && !/^\s/.test(g.ch)) {
         piece += " ";
+        nat += sz * 0.25;
       }
       piece += g.ch;
       lastCh = g.ch || lastCh;
@@ -416,10 +433,12 @@ function textLine(shows: TextShow[], id: string, pageW: number): TextLine {
     const prev = runs[runs.length - 1];
     if (prev && runKey(prev.show) === runKey(s)) {
       textRuns[textRuns.length - 1].text += piece;
+      natural[natural.length - 1] += nat;
       runEnd[runEnd.length - 1] = lastEnd ?? lineStart;
     } else {
       runs.push({ show: s, sizePx: sizePxOf(s) });
       textRuns.push(runOf(s, piece));
+      natural.push(nat);
       runEnd.push(lastEnd ?? lineStart);
     }
   }
@@ -437,9 +456,9 @@ function textLine(shows: TextShow[], id: string, pageW: number): TextLine {
     const sh = runs[k].show;
     const th = (sh.tz || 100) / 100, hx = Math.hypot(sh.start[0], sh.start[1]);
     if (hx > 0) runs[k].pdfWidth = want / (th * hx);
-    // the embedded font may still be loading: its natural advances are the PDF's own, so no correction is guessed
-    if (r.fontFamily.startsWith("omw-pdf-")) return;
-    const ls = (want - measure(r.text, cssFont(r))) / n;
+    // the embedded font may still be loading, but its natural advances are the PDF's own: nothing to measure
+    const own = r.fontFamily.startsWith("omw-pdf-");
+    const ls = (want - (own ? natural[k] : measure(r.text, cssFont(r)))) / n;
     if (Math.abs(ls) > 0.01 && Math.abs(ls) < r.fontSize * 0.4) r.letterSpacing = Math.round(ls * 1000) / 1000;
   });
   const text = textRuns.map((r) => r.text).join("");
@@ -467,11 +486,16 @@ function familyOf(s: TextShow): string {
   // any other embedded font: its family name from the PostScript name (MalgunGothic → Malgun Gothic,
   // TimesNewRomanPSMT → Times New Roman); text.ts lists the document fallbacks after it, so a PC without the font
   // shows the same as before (the original glyphs on PCs that have it — Word-made PDFs mostly use system fonts)
-  const fam = pdfFontFamilies(s.font.baseFont).find(fontInstalled);
+  // (a face other than regular / bold — Futura PT Medium, Noto Sans Light — is not what its family name gives: the
+  // file's own glyphs are)
+  const face = /(thin|hairline|light|book|medium|demi|semi-?bold|extra-?bold|ultra|heavy|black|condensed|narrow|extended)/i.test(base) && !!s.font.program;
+  const fam = face ? undefined : pdfFontFamilies(s.font.baseFont).find(fontInstalled);
   if (fam) return fam;
   // not installed: the PDF's own embedded glyphs (a rebuilt copy registered as a FontFace, pdfFonts.ts)
   const emb = s.font.program ? embeddedFontFamily(s.font.program) : null;
   if (emb) return emb;
+  const any = face ? pdfFontFamilies(s.font.baseFont).find(fontInstalled) : undefined;
+  if (any) return any;
   return s.font.serif ? "Noto Serif KR" : "Pretendard";
 }
 

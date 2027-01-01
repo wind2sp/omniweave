@@ -3,6 +3,7 @@
 // document's counts. Object geometry (X / Y / rotation / opacity) is not shown for text; lengths are mm (in for
 // English) and font sizes / spacing pt, as in Word and 한글.
 
+import { fontLabel } from "../../core/fontLabels";
 import { findPage, useStore } from "../../core/store";
 import type { Align, SceneNode } from "../../core/types";
 import { PAPERS, PX_PER_MM, marginsOf, paperOf, paperPx, type PageSetup } from "../../core/pageSetup";
@@ -39,7 +40,7 @@ function TextFormat() {
   const u = docLengthUnit(lang);
   const k = 1 / PX_PER[u];
   const lenStep = u === "in" ? 0.05 : 0.5, lenPrec = u === "in" ? 2 : 1;
-  const fontOpts = (f.fontFamily && !FONTS.includes(f.fontFamily) ? [f.fontFamily, ...FONTS] : FONTS).map((x) => ({ value: x, label: x }));
+  const fontOpts = (f.fontFamily && !FONTS.includes(f.fontFamily) ? [f.fontFamily, ...FONTS] : FONTS).map((x) => ({ value: x, label: fontLabel(x) }));
   const check = (key: "keepNext" | "keepLines" | "pageBreakBefore", label: string) => (
     <label className="check">
       <input type="checkbox" checked={!!p[key]} onChange={(e) => tg.setPara({ [key]: e.target.checked }, label)} />

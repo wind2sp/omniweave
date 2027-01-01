@@ -107,7 +107,7 @@ export function resizePages(ids: string[], width: number, height: number, scaleC
 /** A blank page shaped like `like` (or A4) inserted at `at`. */
 export function insertBlankPage(at: number, like?: Page | null): string {
   const s = S();
-  const kind: PageKind = like && like.kind !== "MASTER" && like.kind !== "PDF" ? like.kind : "DOCUMENT";
+  const kind: PageKind = like && like.kind !== "MASTER" && like.kind !== "PDF" ? like.kind : like && ["ai", "eps"].includes(like.source?.format?.toLowerCase() ?? "") ? "DESIGN" : "DOCUMENT";
   const w = like?.width ?? PAGE_PRESETS.A4.width, h = like?.height ?? PAGE_PRESETS.A4.height;
   const nameKey = kind === "SLIDE" ? "doc.pageName.SLIDE" : kind === "DOCUMENT" ? "doc.pageName.DOCUMENT" : "doc.pageName.DESIGN";
   const p = newPage(kind, w, h, t(nameKey, { n: s.doc.pages.filter((x) => x.kind === kind).length + 1 }));

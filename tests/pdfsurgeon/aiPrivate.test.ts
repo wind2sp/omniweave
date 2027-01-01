@@ -46,6 +46,9 @@ const firstPrivateBytes = (b: Uint8Array) => {
   return s.slice(i + 20, i + 68);
 };
 
+/** one anchor of its own moved */
+const reshaped = (v: VectorNode): VectorNode => ({ ...v, contours: v.contours.map((c, i) => (i ? c : { ...c, nodes: c.nodes.map((p, k) => (k ? p : { ...p, anchor: [p.anchor[0] + 9, p.anchor[1] + 4] as [number, number] })) })) });
+
 describe("Illustrator private data — mirrored edits", () => {
   const text = read(`${AIF}/omni-ai-text.ai`);
   const layers = read(`${AIF}/omni-ai-layers.ai`);
@@ -107,8 +110,8 @@ describe("Illustrator private data — mirrored edits", () => {
     expect(/Xa\r?\n30 310 m/.test(n)).toBe(true);
   });
 
-  it("an edit the private data cannot take (moved shape) removes it, says why, and leaves no old private data", async () => {
-    const r = await edit(layers, nthFilled(1, (v) => ({ ...v, transform: { ...v.transform, x: v.transform.x + 30 } })));
+  it("an edit the private data cannot take (reshaped path) removes it, says why, and leaves no old private data", async () => {
+    const r = await edit(layers, nthFilled(1, (v) => reshaped(v)));
     expect(r.report.illustratorDataRemoved).toBe(true);
     expect(r.report.illustratorDataUpdated).toBe(false);
     expect(r.report.illustratorNote).not.toBe("");
@@ -121,7 +124,7 @@ describe("Illustrator private data — mirrored edits", () => {
 
   it("a text format change falls back too", async () => {
     const r = await edit(text, (nodes) =>
-      nodes.map((x) => (x.type === "TEXT" && /^Point text/.test(lineText(x)) ? ({ ...x, paragraphs: x.paragraphs.map((p) => ({ ...p, runs: p.runs.map((q) => ({ ...q, fontSize: q.fontSize * 2 })) })) } as TextNode) : x)),
+      nodes.map((x) => (x.type === "TEXT" && /^Point text/.test(lineText(x)) ? ({ ...x, paragraphs: x.paragraphs.map((p) => ({ ...p, runs: p.runs.map((q) => ({ ...q, color: "#12ab34" })) })) } as TextNode) : x)),
     );
     expect(r.report.illustratorDataRemoved).toBe(true);
     expect(r.report.illustratorNote).not.toBe("");

@@ -3,6 +3,7 @@
   "sheet.formulaBar": "编辑栏",
   "sheet.insertFunction": "插入函数",
   "sheet.addSheet": "新工作表",
+  "sheet.status.pos": "工作表 {n}/{total}",
   "sheet.tabs": "工作表标签",
   "sheet.renameTip": "双击重命名",
   "sheet.badName": "工作表名称最多 31 个字符，不能包含 : \\ / ? * [ ]",

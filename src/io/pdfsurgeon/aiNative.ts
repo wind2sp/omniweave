@@ -25,8 +25,8 @@
 // Anything else is counted in the notes (shown when the file opens).
 // Bounded everywhere: tokens, nesting, path size, image size, objects — damaged data stops early, never hangs.
 
-import { aiNativeText } from "./aiPrivate";
-import { openSurgeonDoc } from "./document";
+import { aiNativeHead, aiNativeText } from "./aiPrivate";
+import { openSurgeonDoc, type SurgeonDoc } from "./document";
 import {
   IDENT,
   XP_NORMAL,
@@ -291,19 +291,23 @@ function num(s: string | undefined, d = 0) {
 
 function readArtboards(setup: string, header: string): Artboard[] {
   const abs: Artboard[] = [];
-  // the ArtboardArray dictionary (behind %_): … (Name) … x y /RealPointRelToROrigin (PositionPoint1) … (PositionPoint2)
-  const re = /%_(-?[\d.eE+-]+) (-?[\d.eE+-]+) \/RealPointRelToROrigin\s*%_ ?\(PositionPoint1\)[\s\S]{0,200}?%_(-?[\d.eE+-]+) (-?[\d.eE+-]+) \/RealPointRelToROrigin\s*%_ ?\(PositionPoint2\)/g;
-  let m: RegExpExecArray | null;
+  // the ArtboardArray's dictionaries (behind %_): (Name), x y /RealPointRelToROrigin (PositionPoint1), (PositionPoint2)
+  // — their order is not fixed (Illustrator 30 writes point 2, point 1, then the name)
+  const re = /%_(-?[\d.eE+-]+) (-?[\d.eE+-]+) \/RealPointRelToROrigin\s*%_ ?\(PositionPoint([12])\)/g;
+  const pts = [...setup.matchAll(re)];
   let last = 0;
-  let guard = 0;
-  while ((m = re.exec(setup)) && guard++ < 1000) {
-    const before = setup.slice(Math.max(last, m.index - 3000), m.index);
-    const nm = /%_\(((?:[^()\\]|\\.)*)\) \/UnicodeString \(Name\)/g;
-    let name = "";
-    let x: RegExpExecArray | null;
-    while ((x = nm.exec(before))) name = x[1];
-    last = m.index + m[0].length;
-    const [ax, ay, bx, by] = [num(m[1]), num(m[2]), num(m[3]), num(m[4])];
+  for (let k = 0; k + 1 < pts.length && abs.length < 1000; k++) {
+    const [p, q] = [pts[k], pts[k + 1]];
+    if (p[3] === q[3] || q.index - p.index > 1500) continue;
+    k++;
+    const stop = q.index + q[0].length;
+    const open = setup.lastIndexOf("/Dictionary :", p.index);
+    const close = setup.indexOf("%_; ,", stop);
+    const from = Math.max(last, open, p.index - 3000);
+    const to = open >= last && close >= 0 && close - stop < 3000 && close < (pts[k + 1]?.index ?? Infinity) ? close : stop;
+    const name = [...setup.slice(from, to).matchAll(/%_\(((?:[^()\\]|\\.)*)\) \/UnicodeString \(Name\)/g)].pop()?.[1] ?? "";
+    last = stop;
+    const [ax, ay, bx, by] = [num(p[1]), num(p[2]), num(q[1]), num(q[2])];
     const box = { x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) };
     if (box.x1 - box.x0 >= 1 && box.y1 - box.y0 >= 1 && box.x1 - box.x0 < 1e6 && box.y1 - box.y0 < 1e6) abs.push({ name: utf8(name), box });
   }
@@ -1143,6 +1147,14 @@ let scans = 0;
 let lastWork = { tokens: 0, scans: 0 };
 export const lastNativeWork = () => lastWork;
 
+/** The ruler origin and the artboards of a whole native document. */
+export function rulerOriginOf(native: string): [number, number] | null {
+  return rulerOrigin(native, Math.max(0, native.indexOf("%%BeginSetup")), native.indexOf("%%EndSetup"));
+}
+export function readArtboardsOf(native: string): Artboard[] {
+  return readArtboards(native.slice(Math.max(0, native.indexOf("%%BeginSetup")), native.indexOf("%%EndSetup")), native.slice(0, 65536));
+}
+
 /** Read the native document (latin1 string) into a scene. Null when it is not Illustrator's native format. */
 export function interpretNative(native: string): NativeDoc | null {
   scans = 0;
@@ -1182,6 +1194,22 @@ export function interpretNative(native: string): NativeDoc | null {
     artboards.push({ name: "", box: b });
   }
   return { artboards, art: root.kids, cmyk, patterns, notes };
+}
+
+/**
+ * The artboards of any .ai (name, rectangle in points, y up), in order, from the beginning of its native data; null
+ * when there are not `pages` of them (the PDF pages and the artboards would not match) or the data is unreadable.
+ */
+export function readAiArtboards(doc: SurgeonDoc, pages: number): Artboard[] | null {
+  for (const size of [4 << 20, 48 << 20]) {
+    const head = aiNativeHead(doc, size);
+    if (!head) return null;
+    const end = head.indexOf("%%EndSetup");
+    const boards = readArtboards(end > 0 ? head.slice(0, end) : head, head.slice(0, 65536));
+    if (boards.length === pages) return boards;
+    if (end > 0 || head.length < size) return null;
+  }
+  return null;
 }
 
 /** The native document of an .ai saved without PDF content (decompressed, latin1), or null. */

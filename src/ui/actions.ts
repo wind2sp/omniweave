@@ -1,5 +1,6 @@
 import { makeAsset } from "../core/assets";
 import { currentEditMode, docHooks } from "./editModes";
+import { fitAllBoardsView } from "./artboards";
 import { withWordDefaults } from "../core/lineSpacing";
 import { getSecret, rememberSecret, withPassword } from "../io/crypto/session";
 import { decryptOmw, encryptOmw, isEncryptedOmw } from "../io/crypto/omwCrypt";
@@ -49,7 +50,8 @@ import { activeSessionId, claimTab, isPristineActive, newSession, openedHandleOf
 import { packOmw, unpackOmw } from "../io/omw";
 import { reflowPages } from "../core/flow";
 import { FILTERS, handleWritable, isTauri, openFiles, saveFile, type FileHandle, type OpenedFile } from "../io/platform";
-import { elevatePdfText, pdfPageWithoutText } from "../io/pdf";
+import { aiPicturesOf, elevatePdfText, pdfPageWithoutText, surgeonPrefix } from "../io/pdf";
+import { isSurgeonMark, pictureId, pictureSig, type AiPagePictures } from "../io/pdfsurgeon";
 import { t } from "../i18n";
 import { exportNotes } from "./exportNotes";
 import { isCancelled, isTimedOut, nextPaint, withProgress, type ProgressControl } from "./progress";
@@ -77,7 +79,20 @@ export function fitView(viewW: number, viewH: number) {
   if (!page) return;
   if (!docFitHook?.(page, viewW, viewH)) S().set({ view: fitPageIn(page, viewW, viewH) });
   lastFit = S().view;
+  fitKind = "page";
 }
+
+/** Every artboard in the window (an Illustrator file as it opens): kept when the window changes, like a fitted page. */
+export function fitBoards() {
+  const v = fitAllBoardsView(viewport.w, viewport.h);
+  if (!v) return fitCurrent();
+  S().set({ view: v });
+  lastFit = S().view;
+  fitKind = "boards";
+}
+let fitKind: "page" | "boards" = "page";
+/** The window changed size under a fitted view: the same fit again. */
+export const refit = () => (fitKind === "boards" ? fitBoards() : fitCurrent());
 
 /** the view fitView set last: while it is still the view (nobody moved or zoomed since), a canvas that changes size
  *  fits again — a file opened before the panels around the canvas settled (touch screens: the 1024 px layout grows
@@ -240,6 +255,11 @@ export async function openInTab(f: OpenedFile, opts: { asSource?: boolean; progr
     // an Illustrator file is artwork to edit, as in Illustrator: its shapes and text come up as objects at once
     // (they were only selectable after 'PDF 텍스트 편집', which the phone's PC screen never shows)
     await elevateAiOnOpen(pages);
+    // …on its canvas with every artboard in view, next to its layers (not a list of pages)
+    if (pages[0].source?.format === "ai") {
+      useUI.getState().set({ leftTab: "layers", rightTab: "props" });
+      setTimeout(() => activeSessionId() === id && S().doc.pages.some((p) => p.id === pages[0].id) && fitBoards(), 60);
+    }
     // a drawing (DXF / DWG) is read by its layers, as in AutoCAD: show the layer panel (folders = drawing layers)
     if (pages.some((p) => p.source?.cad)) useUI.getState().set({ leftTab: "layers" });
     // a file opened into a tab of its own is not an edit (Word, 한글): nothing to undo back to an empty page and no
@@ -1193,9 +1213,40 @@ export function runPathfinder(op: BoolOp) {
   S().set({ selection: result ? [result.id] : [] });
 }
 
+/** Put an .ai page's pictures (pdfsurgeon/aiPictures.ts) among its elevated nodes, each under the art drawn over it. */
+function placeAiPictures(nodes: SceneNode[], pics: AiPagePictures, hash: string, pageIndex: number) {
+  const assets: Record<string, AssetRef> = {};
+  const refs: Record<string, { sig: string; pdf: boolean }> = {};
+  const area = (b: { x0: number; y0: number; x1: number; y1: number }) => Math.max(0, b.x1 - b.x0) * Math.max(0, b.y1 - b.y0);
+  pics.pictures.forEach((p, k) => {
+    const name = p.name || t("engine.default.image");
+    const asset = makeAsset(p.png, "image/png", `${name}.png`);
+    assets[asset.id] = asset;
+    const n = newImage(asset.id, p.w, p.h, name);
+    n.id = pictureId(surgeonPrefix(hash), pageIndex, p.item, k);
+    n.transform = p.transform;
+    n.opacity = p.opacity;
+    n.blendMode = p.blendMode;
+    if (p.crop) n.crop = { x: p.crop.x0, y: p.crop.y0, w: p.crop.x1 - p.crop.x0, h: p.crop.y1 - p.crop.y0 };
+    refs[n.id] = { sig: pictureSig(n), pdf: p.pdf };
+    const at = nodes.findIndex((x) => {
+      const r = nodeBounds(x);
+      const b = { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h };
+      return p.under.some((u) => {
+        const both = area({ x0: Math.max(b.x0, u.x0), y0: Math.max(b.y0, u.y0), x1: Math.min(b.x1, u.x1), y1: Math.min(b.y1, u.y1) });
+        return both > 0.5 * Math.max(area(b), 1e-6) && both > 0.4 * area(u);
+      });
+    });
+    nodes.splice(at < 0 ? nodes.length : at, 0, n);
+  });
+  return { assets, refs };
+}
+
 /** Elevate the pages of an opened .ai (shapes, gradients, text) that have not been elevated yet. */
 export async function elevateAiOnOpen(pages: readonly Page[]): Promise<number> {
   let made = 0;
+  // pictures Illustrator shows that the PDF part of the file lacks or has elsewhere
+  const pictures = new Map<string, Promise<Map<number, AiPagePictures>>>();
   for (const p of pages) {
     if (p.source?.format !== "ai" || p.source.aiNative) continue;
     const page = S().doc.pages.find((x) => x.id === p.id);
@@ -1204,12 +1255,21 @@ export async function elevateAiOnOpen(pages: readonly Page[]): Promise<number> {
     const asset = S().doc.assets[pdfNode.assetId];
     if (!asset) continue;
     try {
-      const { nodes, covers } = await elevatePdfText(asset.hash, pdfNode.pageIndex, page.width);
+      let found = pictures.get(asset.hash);
+      if (!found) pictures.set(asset.hash, (found = aiPicturesOf(asset.hash).catch((e) => (console.warn("Illustrator pictures", e), new Map()))));
+      const pics = (await found).get(pdfNode.pageIndex);
+      const { nodes, covers } = await elevatePdfText(asset.hash, pdfNode.pageIndex, page.width, !!pics?.strip);
+      const own = covers.some(isSurgeonMark); // (else the page could not be read: its pictures stay as they are)
+      const placed = pics && own ? placeAiPictures(nodes, pics, asset.hash, pdfNode.pageIndex) : null;
       if (!nodes.length) continue;
       S().commit(t("doc.history.elevatePdf"), (d) => {
         const pg = draftPage(d, page.id)!;
         const n = pg.nodes.find((x) => x.id === pdfNode.id) as any;
         n.covers = covers;
+        if (placed) {
+          Object.assign(d.assets, placed.assets);
+          pg.source!.aiPictures = placed.refs;
+        }
         pg.nodes.push(...(nodes as any));
       });
       made += nodes.length;

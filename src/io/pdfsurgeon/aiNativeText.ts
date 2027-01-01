@@ -27,6 +27,12 @@ export interface TextLayout {
   /** the text object for /AI11Text … /StoryIndex story /FrameIndex frame, or null */
   frame(story: number, frame: number): TextNode | null;
   takeNotes(): string[];
+  /** the frame's index in the document's frame list (root /0 /8 /0), or -1 */
+  frameId(story: number, frame: number): number;
+  /** the characters of a story shown in one frame; null when it runs through several */
+  frameText(story: number, frame: number): string | null;
+  /** art-space box of the frame itself (its anchor, or its path), known without a layout */
+  frameBox(story: number, frame: number): Box | null;
 }
 
 const MAX_GLYPHS = 2_000_000;
@@ -205,6 +211,26 @@ export function readTextLayout(native: string, ruler: [number, number] | null, n
         made.set(key, (node = n));
       }
       return { ...node, box: { ...node.box }, xp: { ...XP_NORMAL } };
+    },
+    frameId(storyIndex: number, frameIndex: number): number {
+      // the story view's own list (also there when the layout was emptied by an edit)
+      const ids = tdArr(tdGet(stories[storyIndex], "1", "0")).map((x) => tdNum(tdGet(x, "0"), -1));
+      const id = ids.length === 1 ? ids[0] : ids.includes(frameIndex) ? -1 : (ids[frameIndex] ?? -1);
+      return Number.isInteger(id) && id >= 0 && id < frames.length ? id : -1;
+    },
+    frameText(storyIndex: number): string | null {
+      return tdArr(tdGet(stories[storyIndex], "1", "0")).length === 1 ? tdText(tdGet(stories[storyIndex], "0", "0")) : null;
+    },
+    frameBox(storyIndex: number, frameIndex: number): Box | null {
+      const f = tdGet(frames[this.frameId(storyIndex, frameIndex)], "0");
+      const fm = tdNums(tdGet(f, "2", "2"));
+      const at = tdNums(tdGet(f, "0")), path = tdNums(tdGet(f, "1", "0"));
+      const p = path.length >= 8 ? path : at;
+      if (p.length < 2) return null;
+      const C2A = mul(fm.length === 6 ? (fm as Mat) : [1, 0, 0, 1, 0, 0], toArt);
+      const b = emptyBox();
+      for (let k = 0; k + 1 < p.length; k += 2) addPt(b, C2A[0] * p[k] + C2A[2] * p[k + 1] + C2A[4], C2A[1] * p[k] + C2A[3] * p[k + 1] + C2A[5]);
+      return b;
     },
   };
 

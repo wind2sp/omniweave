@@ -1,17 +1,19 @@
 // Fidelity worker: scores one PSD/PSB against its merged image off the UI thread (one worker per run, so cancelling
 // is terminate() and a huge file's memory goes away with it). Pure engine code only (no DOM).
-// It also reads a CMYK PSD's channels for the screen (core/image/cmykComposite.ts prepareCmykStore) — the same PSD
+// It also compares an .ai's pictures with its PDF part (io/pdfsurgeon/aiPictures.ts) and reads a CMYK PSD's channels for the screen (core/image/cmykComposite.ts prepareCmykStore) — the same PSD
 // reader, so no second copy of it in the app.
 
 import { cmykTilesOf, type CmykKeyPage } from "../image/cmykComposite";
 import { importPsdPage } from "../../io/formats/psd";
+import { aiPictures, type AiPagePictures } from "../../io/pdfsurgeon/aiPictures";
 import { scorePsd, type PsdScore } from "./psdScore";
 
-export type FidelityRequest = { kind?: "score"; bytes: Uint8Array } | { kind: "cmyk"; bytes: Uint8Array; page: CmykKeyPage | null };
+export type FidelityRequest = { kind?: "score"; bytes: Uint8Array } | { kind: "cmyk"; bytes: Uint8Array; page: CmykKeyPage | null } | { kind: "aiPictures"; bytes: Uint8Array };
 export type FidelityReply =
   | { kind: "progress"; done: number; total: number; partial: PsdScore }
   | { kind: "done"; run: Awaited<ReturnType<typeof scorePsd>> }
   | { kind: "cmyk"; tiles: [string, Uint8Array][] | null }
+  | { kind: "aiPictures"; pages: [number, AiPagePictures][] }
   | { kind: "error"; message: string };
 
 interface WorkerScope {
@@ -30,6 +32,11 @@ scope.onmessage = async (e) => {
       const s = cmykTilesOf(m.bytes, page);
       const tiles = s ? [...s] : null;
       scope.postMessage({ kind: "cmyk", tiles }, tiles ? tiles.map(([, d]) => d.buffer as ArrayBuffer) : []);
+      return;
+    }
+    if (m.kind === "aiPictures") {
+      // an .ai's native data against its PDF part (hundreds of MB once unpacked)
+      scope.postMessage({ kind: "aiPictures", pages: await aiPictures(m.bytes) });
       return;
     }
     let last = 0;

@@ -1330,6 +1330,11 @@ export interface PageSource {
    * PDF is that rendering, so "save in the original format" is not offered (the .ai would lose Illustrator's document)
    */
   aiNative?: boolean;
+  /**
+   * Illustrator: the pictures placed from the file's native data because its PDF part did not show them as Illustrator
+   * does (io/pdfsurgeon/aiPictures.ts), by node id: how each looked when opened, and whether the PDF part has it so
+   */
+  aiPictures?: Record<string, { sig: string; pdf: boolean }>;
   /** Photoshop round-trip map (io/formats/psd.ts → psdWrite.ts); absent for other formats */
   psd?: PsdSourceMeta;
   /** PSD self-score against the file's merged image (core/fidelity); a view cache, never written into exports */

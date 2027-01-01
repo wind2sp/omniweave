@@ -157,7 +157,8 @@ export class WeaveCache {
     if (opaque) {
       const fx0 = Math.round((view.panX + vx0 * view.zoom) * dpr), fy0 = Math.round((view.panY + vy0 * view.zoom) * dpr);
       screen.beginPath();
-      screen.rect(fx0, fy0, Math.round((view.panX + vx1 * view.zoom) * dpr) - fx0, Math.round((view.panY + vy1 * view.zoom) * dpr) - fy0);
+      if (!area && page.source?.format === "ai") screen.rect(...pageFrame(page, view, dpr));
+      else screen.rect(fx0, fy0, Math.round((view.panX + vx1 * view.zoom) * dpr) - fx0, Math.round((view.panY + vy1 * view.zoom) * dpr) - fy0);
       screen.clip();
     }
 
@@ -224,6 +225,17 @@ export function isOpaqueColor(css: string): boolean {
     opaqueMemo.set(css, v);
   }
   return v;
+}
+
+/**
+ * The page's frame on whole device pixels: [x, y, w, h]. Artwork from Illustrator fills its artboard to the very edge:
+ * there only the pixels the page covers whole, else the last column mixes art and paper (a light line beside a dark fill).
+ */
+export function pageFrame(page: Pick<Page, "width" | "height" | "source">, view: { zoom: number; panX: number; panY: number }, dpr: number): [number, number, number, number] {
+  const art = page.source?.format === "ai";
+  const lo = (v: number) => (art ? Math.ceil(v - 0.05) : Math.round(v)), hi = (v: number) => (art ? Math.floor(v + 0.05) : Math.round(v));
+  const x = lo(view.panX * dpr), y = lo(view.panY * dpr);
+  return [x, y, hi((view.panX + page.width * view.zoom) * dpr) - x, hi((view.panY + page.height * view.zoom) * dpr) - y];
 }
 
 /** Quarter-octave zoom (tiles reused across nearby zooms during a zoom gesture, resampled on blit). */

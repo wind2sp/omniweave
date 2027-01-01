@@ -261,6 +261,7 @@
   "design.screens.done": "{n} 個のファイルを書き出しました",
   "cmd.view.fitAllBoards": "すべてのアートボードを全体表示",
   "ribbon.tool.artboard": "アートボードツール",
+  "design.board.panel": "アートボード",
   "design.board.name": "アートボード {n}",
   "design.board.width": "アートボードの幅",
   "design.board.height": "アートボードの高さ",

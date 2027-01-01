@@ -261,6 +261,7 @@
   "design.screens.done": "Exported {n} files",
   "cmd.view.fitAllBoards": "Fit All in Window",
   "ribbon.tool.artboard": "Artboard Tool",
+  "design.board.panel": "Artboards",
   "design.board.name": "Artboard {n}",
   "design.board.width": "Artboard width",
   "design.board.height": "Artboard height",

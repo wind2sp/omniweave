@@ -1,6 +1,7 @@
 // Context-aware adaptive ribbon (PRD §4): tools on the left, and a context strip that
 // swaps instantly according to the active tool, the selection and the page kind.
 
+import { fontLabel } from "../../core/fontLabels";
 import { current } from "immer";
 import { useEffect } from "react";
 import * as RT from "../../core/richtext";
@@ -446,7 +447,7 @@ function TextCtx({ nodes }: { nodes: TextNode[] }) {
   const editing = !!(api && rich.active && editingId && rich.nodeId === editingId);
   const tg = editing ? editorTarget(api!, rich) : wholeTarget(nodes);
   const f = tg.fmt, p = tg.para;
-  const fontOpts = (f.fontFamily && !FONTS.includes(f.fontFamily) ? [f.fontFamily, ...FONTS] : FONTS).map((x) => ({ value: x, label: x }));
+  const fontOpts = (f.fontFamily && !FONTS.includes(f.fontFamily) ? [f.fontFamily, ...FONTS] : FONTS).map((x) => ({ value: x, label: fontLabel(x) }));
   const level = p.role === "" ? "0" : p.role === "h1" ? "1" : p.role === "h2" ? "2" : p.role === "h3" ? "3" : "";
   return (
     // while editing, pressing a ribbon button must not take the focus (and the selection) away from the text

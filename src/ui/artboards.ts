@@ -5,9 +5,11 @@
 // tool (Shift+O) moves, adds and deletes artboards; "모든 대지 보기" (Ctrl+Alt+0) fits them all in the window.
 
 import { draftPage, useStore, type View } from "../core/store";
-import { newPage, type OmwDocument, type Page } from "../core/types";
+import { pageFrame } from "../render/weave";
+import { newPage, type OmwDocument, type Page, type SceneNode } from "../core/types";
 import { t } from "../i18n";
 import { editModeOf } from "./editModes";
+import { objectAt } from "./pasteboard";
 
 const S = () => useStore.getState();
 
@@ -17,6 +19,9 @@ export const BOARD_GAP = 80 / 3;
 /** Whether a page is an artboard of the design canvas (a design page). */
 // Illustrator's artboards, and Photoshop's (the image mode's 대지 도구 adds one beside the picture: 2026-11-25)
 export const isBoard = (p: Page, mode = S().mode) => p.kind !== "MASTER" && !p.sheet && (editModeOf(mode, p) === "DESIGN" || editModeOf(mode, p) === "IMAGE");
+
+/** Are the other artboards shown around the page? Always in the design mode; a picture's only once one was added beside it. */
+export const boardsShown = (doc: OmwDocument, mode: string) => mode === "DESIGN" || (mode === "IMAGE" && doc.pages.some((p) => p.board));
 
 /** The artboards of the document with their canvas positions (explicit `board`, else right of the previous one). */
 export function boardsOf(doc: OmwDocument, mode = S().mode): { page: Page; x: number; y: number }[] {
@@ -52,18 +57,29 @@ export function drawBoards(c: CanvasRenderingContext2D, doc: OmwDocument, page: 
     const x0 = b.view.panX, y0 = b.view.panY, w = b.page.width * view.zoom, h = b.page.height * view.zoom;
     // off screen: nothing to draw
     if (x0 > vw || y0 > vh || x0 + w < 0 || y0 + h < 0) continue;
-    c.save();
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.shadowColor = "rgba(0,0,0,.35)";
-    c.shadowBlur = 16 * dpr;
-    c.shadowOffsetY = 4 * dpr;
-    c.fillStyle = b.page.background;
-    const fx = Math.round(x0 * dpr), fy = Math.round(y0 * dpr);
-    c.fillRect(fx, fy, Math.round((x0 + w) * dpr) - fx, Math.round((y0 + h) * dpr) - fy);
-    c.restore();
+    drawPaper(c, b.page, pageFrame(b.page, b.view, dpr), dpr, false);
     render(b.page, b.view);
   }
-  // the artboards' names above their top-left corners, "01 - 이름" (Illustrator)
+}
+
+/** An artboard's sheet: its colour with a hairline around it (stronger on the current one), no shadow — Illustrator. */
+export function drawPaper(c: CanvasRenderingContext2D, page: Page, [x, y, w, h]: [number, number, number, number], dpr: number, current: boolean) {
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  const t = Math.max(1, Math.round(dpr));
+  c.strokeStyle = current ? "#000000" : "rgba(0,0,0,.55)";
+  c.lineWidth = t;
+  c.strokeRect(x - t / 2, y - t / 2, w + t, h + t);
+  c.fillStyle = page.background;
+  c.fillRect(x, y, w, h);
+  c.restore();
+}
+
+/** The artboards' names above their top-left corners, "01 - 이름" (Illustrator). */
+export function drawBoardNames(c: CanvasRenderingContext2D, doc: OmwDocument, page: Page, view: View, dpr: number) {
+  const all = boardsOf(doc);
+  if (all.length < 2) return;
+  const light = document.documentElement.dataset.theme === "light";
   c.save();
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.font = "11px Pretendard, 'Segoe UI', sans-serif";
@@ -72,7 +88,8 @@ export function drawBoards(c: CanvasRenderingContext2D, doc: OmwDocument, page: 
   all.forEach((b, i) => {
     if (!me) return;
     const x = view.panX + (b.x - me.x) * view.zoom, y = view.panY + (b.y - me.y) * view.zoom;
-    c.fillStyle = b.page.id === page.id ? "rgba(255,255,255,.95)" : "rgba(255,255,255,.6)";
+    const on = b.page.id === page.id;
+    c.fillStyle = light ? (on ? "rgba(0,0,0,.9)" : "rgba(0,0,0,.6)") : on ? "rgba(255,255,255,.95)" : "rgba(255,255,255,.65)";
     c.fillText(`${String(i + 1).padStart(2, "0")} - ${b.page.name}`, x, y - 4);
   });
   c.restore();
@@ -89,13 +106,25 @@ export function boardAt(sx: number, sy: number): { page: Page; view: View } | nu
 }
 
 /** A press on another artboard makes it current (the view shifts with it: nothing moves on screen). */
-export function pickBoardAt(sx: number, sy: number): boolean {
+// (`objects`: an object under the press comes first — one of the current artboard lying outside it stays picked, one of
+// another artboard makes that one current wherever the object lies)
+export function pickBoardAt(sx: number, sy: number, objects?: (n: SceneNode, p: [number, number], tol: number) => boolean): boolean {
   const s = S();
   if (s.editingTextId) return false;
   const cur = s.doc.pages.find((p) => p.id === s.pageId);
   if (!cur || !isBoard(cur)) return false;
   // inside the current artboard: stays
   const { zoom, panX, panY } = s.view;
+  if (objects) {
+    const at = (p: Page, v: View) => objectAt(p, [(sx - v.panX) / v.zoom, (sy - v.panY) / v.zoom], 3 / v.zoom, objects);
+    if (at(cur, s.view)) return false;
+    const inCur = sx >= panX && sx <= panX + cur.width * zoom && sy >= panY && sy <= panY + cur.height * zoom;
+    const b = inCur ? undefined : otherBoards(s.doc, s.pageId, s.view).reverse().find((o) => at(o.page, o.view));
+    if (b) {
+      s.set({ pageId: b.page.id, selection: [], view: b.view });
+      return true;
+    }
+  }
   if (sx >= panX && sx <= panX + cur.width * zoom && sy >= panY && sy <= panY + cur.height * zoom) return false;
   const b = boardAt(sx, sy);
   if (!b) return false;
@@ -130,7 +159,7 @@ export function addBoard(x: number, y: number, w: number, h: number): string | n
   const me = all.find((b) => b.page.id === s.pageId);
   if (!me) return null;
   const n = all.length + 1;
-  const pg = newPage("DESIGN", Math.max(1, Math.round(w)), Math.max(1, Math.round(h)), t("design.board.name", { n }));
+  const pg = newPage("DESIGN", Math.max(1, Math.round(w * 1000) / 1000), Math.max(1, Math.round(h * 1000) / 1000), t("design.board.name", { n }));
   pg.board = { x: me.x + x, y: me.y + y };
   const cur = s.doc.pages.find((p) => p.id === s.pageId)!;
   if (cur.background) pg.background = cur.background;
@@ -142,6 +171,16 @@ export function addBoard(x: number, y: number, w: number, h: number): string | n
   const { zoom, panX, panY } = s.view;
   S().set({ pageId: pg.id, selection: [], view: { zoom, panX: panX + x * zoom, panY: panY + y * zoom } });
   return pg.id;
+}
+
+/** A new artboard of the current one's size, right of every other (the artboard panel's button). */
+export function addBoardBeside() {
+  const all = boardsOf(S().doc);
+  const me = all.find((b) => b.page.id === S().pageId);
+  if (!me) return;
+  const right = Math.max(...all.map((b) => b.x + b.page.width));
+  addBoard(right + BOARD_GAP - me.x, 0, me.page.width, me.page.height);
+  fitAllBoards();
 }
 
 /** Delete the current artboard and what is on it (Illustrator); the last artboard stays. */
