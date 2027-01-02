@@ -2,13 +2,13 @@
   "_help": "홈페이지 설정. 수정 후 이 파일만 다시 올리면 됩니다. 자세한 설명은 README.txt [config.json] 참고.",
   "siteUrl": "",
   "copyright": "© 2026 NINEROW partners Co., Ltd. and Omniweave contributors · wind2sp@9rowpar.com",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "released": true,
-  "releaseDate": "2027-01-02",
+  "releaseDate": "2027-01-03",
   "notes": [
-    "파일을 열면 켜져 있는 창에 새 탭으로 열림(Windows), 창 사이에서 개체 복사와 탭 이동",
-    "글자를 화면에 보이는 모습 그대로 윤곽선으로 변환",
-    "Dropbox 같은 동기화 폴더에서 저장이 실패할 수 있던 문제 수정"
+    "휴대폰에서 .ai의 이미지를 선택해 옮기고 크기 조절, 여러 대지를 한 화면에서 편집",
+    ".ai와 PDF의 글을 고쳐 저장하면 글자 굵기와 글꼴이 달라지던 문제 수정",
+    "큰 이미지가 든 .ai의 저장 시간 단축"
   ],
   "repoPublic": true,
   "repoUrl": "https://github.com/wind2sp/omniweave",
