@@ -183,12 +183,31 @@ export async function openFiles(filters: Filter[], multiple = false): Promise<Op
   });
 }
 
+/** Put the finished temp file in the place of `path`. A sync program (Dropbox, OneDrive) or a virus scanner opens a new
+ *  file the moment it appears and the rename is refused while it reads: try again for about 3 seconds, then write the
+ *  file itself. The temp file is removed only once `path` holds the data. */
+export async function moveOver(
+  fs: { rename(a: string, b: string): Promise<void>; writeFile(p: string, d: Uint8Array): Promise<void>; remove(p: string): Promise<void> },
+  tmp: string, path: string, data: Uint8Array, waits = [50, 150, 300, 500, 800, 1200],
+): Promise<void> {
+  for (const ms of [0, ...waits]) {
+    if (ms) await new Promise((r) => setTimeout(r, ms));
+    try {
+      return await fs.rename(tmp, path);
+    } catch {
+      // still held by the other program
+    }
+  }
+  await fs.writeFile(path, data);
+  await fs.remove(tmp).catch(() => {});
+}
+
 /** Returns the saved path (desktop) or the file name (browser), or null when cancelled. */
 export async function saveFile(suggested: string, bytes: Uint8Array | string, filters: Filter[], existingPath?: string | null, handle?: FileHandle | null): Promise<string | null> {
   const data = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
   if (isTauri) {
     const { save } = await import("@tauri-apps/plugin-dialog");
-    const { writeFile, rename } = await import("@tauri-apps/plugin-fs");
+    const { writeFile, rename, remove } = await import("@tauri-apps/plugin-fs");
     const path = existingPath ?? (await save({ defaultPath: suggested, filters }));
     if (!path) return null;
     // Android/iOS: the picker hands back a document URI the app may write but not rename into: write it directly
@@ -199,7 +218,7 @@ export async function saveFile(suggested: string, bytes: Uint8Array | string, fi
     // atomic save: write a sibling temp file, then rename over the target
     const tmp = path + ".omw-tmp";
     await writeFile(tmp, data);
-    await rename(tmp, path);
+    await moveOver({ writeFile, rename, remove }, tmp, path, data);
     return path;
   }
   const w = window as any;

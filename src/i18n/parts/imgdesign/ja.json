@@ -312,7 +312,6 @@
   "design.outlines.needText": "アウトラインにするテキストを選んでください",
   "design.outlines.group": "アウトライン",
   "design.outlines.hist": "アウトラインを作成",
-  "design.outlines.fallback": "フォント {fonts} のアウトラインを読めないため Pretendard の形で作成しました",
   "design.path.hist.outlineStroke": "パスのアウトライン",
   "design.path.hist.offset": "パスのオフセット",
   "design.path.hist.simplify": "単純化",

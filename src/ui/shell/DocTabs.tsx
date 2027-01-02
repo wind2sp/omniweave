@@ -14,6 +14,7 @@ import { closeOtherTabs, closeTab, closeTabsToRight, closeAllTabs } from "../tab
 import { Icon, type IconName } from "./Icons";
 import { Menu, cx, type MenuItem } from "./controls";
 import { useUI } from "./uiStore";
+import { TAB_MIME, WINDOW_ID, takeTab } from "../windowLink";
 import { isTauri } from "../../io/platform";
 
 /** Format icon for a tab (core/sessions.ts docKind). */
@@ -195,6 +196,7 @@ function DocTab({ meta, active, index, onMenu, renaming, setRenaming, drag }: {
     <div
       ref={ref}
       role="tab"
+      data-doc-tab={meta.id}
       aria-selected={active}
       tabIndex={active ? 0 : -1}
       className={cx("doc-tab", active && "on", meta.dirty && "dirty", meta.pinned && "pinned", meta.busy && "busy", drag.over === meta.id && (drag.after ? "drop-after" : "drop-before"))}
@@ -224,6 +226,8 @@ function DocTab({ meta, active, index, onMenu, renaming, setRenaming, drag }: {
         drag.from.current = meta.id;
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/x-omw-tab", meta.id);
+        // (dropped on another Omniweave window: the tab moves there, ui/windowLink.ts)
+        e.dataTransfer.setData(TAB_MIME, `${WINDOW_ID} ${meta.id}`);
       }}
       onDragOver={(e) => {
         if (!drag.from.current) return;
@@ -300,6 +304,39 @@ export function DocTabs() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [tabs.length]);
+
+  // a tab of another Omniweave window dropped anywhere on this one moves here: beside the tab it was dropped on, or last
+  useEffect(() => {
+    const foreign = (e: DragEvent) => !from.current && !!e.dataTransfer?.types.includes(TAB_MIME);
+    const over = (e: DragEvent) => {
+      if (!foreign(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = "move";
+      const tab = (e.target as Element | null)?.closest?.<HTMLElement>("[data-doc-tab]");
+      const r = tab?.getBoundingClientRect();
+      setOverId(tab?.dataset.docTab ?? null);
+      setAfter(!!r && e.clientX > r.left + r.width / 2);
+    };
+    const leave = (e: DragEvent) => void (foreign(e) && !e.relatedTarget && setOverId(null));
+    const drop = (e: DragEvent) => {
+      if (!foreign(e)) return;
+      e.preventDefault();
+      claimDrop(e);
+      setOverId(null);
+      const tab = (e.target as Element | null)?.closest?.<HTMLElement>("[data-doc-tab]");
+      const i = useSessions.getState().tabs.findIndex((x) => x.id === tab?.dataset.docTab);
+      const r = tab?.getBoundingClientRect();
+      takeTab(e.dataTransfer!.getData(TAB_MIME), i < 0 || !r ? undefined : i + (e.clientX > r.left + r.width / 2 ? 1 : 0));
+    };
+    window.addEventListener("dragover", over, true);
+    window.addEventListener("dragleave", leave, true);
+    window.addEventListener("drop", drop, true);
+    return () => {
+      window.removeEventListener("dragover", over, true);
+      window.removeEventListener("dragleave", leave, true);
+      window.removeEventListener("drop", drop, true);
+    };
+  }, []);
 
   const tabMenu = (m: TabMeta): MenuItem[] => {
     const i = tabs.findIndex((x) => x.id === m.id);

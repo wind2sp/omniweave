@@ -48,6 +48,7 @@ import { imageDpi, imageSize, isHeic } from "../io/formats/sniff";
 import { journalClear } from "../io/journal";
 import { activeSessionId, claimTab, isPristineActive, newSession, openedHandleOf, openedPathOf, registerSessionPart, removeSession, setOpenedFile, setOpenedHandle, setOpenedPath, setTabBusy, switchTo, tabForPath, useSessions } from "../core/sessions";
 import { packOmw, unpackOmw } from "../io/omw";
+import { embeddedFamiliesIn, embeddedFont } from "../io/pdfsurgeon/pdfFonts";
 import { reflowPages } from "../core/flow";
 import { FILTERS, handleWritable, isTauri, openFiles, saveFile, type FileHandle, type OpenedFile } from "../io/platform";
 import { aiPicturesOf, elevatePdfText, pdfPageWithoutText, surgeonPrefix } from "../io/pdf";
@@ -152,6 +153,18 @@ export async function openSample() {
   }
 }
 
+/** how many of them were opened already: files handed over by a later start (src-tauri/src/windows_link.rs) follow */
+let startupTaken = 0;
+/** A file opened from Explorer while the app runs comes here, as a tab, instead of starting the app a second time. */
+export async function listenLaunchFiles(): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("launch-files", () => {
+    useUI.getState().set({ welcome: false });
+    void openStartupFile();
+  });
+}
+
 /**
  * Desktop: open the files the app was launched with (double-click, Windows "Open with", files dropped on the exe,
  * CLI arguments), each in its own tab, in order. One that cannot be read does not stop the others.
@@ -160,7 +173,8 @@ export async function openStartupFile() {
   if (!isTauri) return;
   const { invoke } = await import("@tauri-apps/api/core");
   const paths = await invoke<string[]>("startup_files");
-  for (let index = 0; index < paths.length; index++) {
+  while (startupTaken < paths.length) {
+    const index = startupTaken++;
     const path = paths[index];
     try {
       const buf = await invoke<ArrayBuffer>("startup_bytes", { index });
@@ -549,6 +563,7 @@ export async function importFile(f: OpenedFile, opts: ImportOptions = {}): Promi
       S().load(doc, f.path);
       omwSecretId = secretId;
       if (history.length) resetHistory(doc, t("doc.history.open"), history);
+      void recoverEmbeddedFonts(doc);
       const problems = report.corruptTiles + report.missingTiles + report.missingAssets + report.corruptAssets;
       S().notify(
         problems
@@ -883,7 +898,14 @@ export async function saveDoc(as = false, forceProtect = false) {
   if (!prot) return S().notify(t("doc.toast.saveCancelled"));
   const bytes = prot.bytes;
   const name = withExt(docFileStem(s.doc), "omw");
-  const path = await saveFile(name, bytes, [FILTERS.omw], as || forceProtect ? null : s.filePath);
+  let path: string | null;
+  try {
+    path = await saveFile(name, bytes, [FILTERS.omw], as || forceProtect ? null : s.filePath);
+  } catch (e: any) {
+    // the disk refused the file: say so (the document stays marked as not saved)
+    if (typeof alert === "function") alert(t("doc.alert.saveFailed", { error: String(e?.message ?? e) }));
+    return;
+  }
   if (!path) return;
   // the file on disk is now protected with this secret: later saves must ask (and offer it as "same")
   if (prot.secretId) omwSecretId = prot.secretId;
@@ -1240,6 +1262,21 @@ function placeAiPictures(nodes: SceneNode[], pics: AiPagePictures, hash: string,
     nodes.splice(at < 0 ? nodes.length : at, 0, n);
   });
   return { assets, refs };
+}
+
+/**
+ * Work files saved before 0.3.1 name the embedded fonts of their .ai / PDF without bringing them along: taken out of the
+ * original kept in the file again (reading its pages registers them).
+ */
+async function recoverEmbeddedFonts(doc: import("../core/types").OmwDocument) {
+  const missing = () => embeddedFamiliesIn(JSON.stringify(doc.pages, (_, v) => (ArrayBuffer.isView(v) ? undefined : v))).some((f) => !embeddedFont(f));
+  if (!missing()) return;
+  for (const p of doc.pages)
+    for (const n of p.nodes) {
+      const a = n.type === "PDF" ? doc.assets[n.assetId] : null;
+      if (a && n.type === "PDF") await elevatePdfText(a.hash, n.pageIndex, p.width).catch(() => null);
+      if (!missing()) return;
+    }
 }
 
 /** Elevate the pages of an opened .ai (shapes, gradients, text) that have not been elevated yet. */

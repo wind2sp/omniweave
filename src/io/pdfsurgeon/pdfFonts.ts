@@ -7,6 +7,7 @@
 // Specification: Apple TrueType Reference / OpenType 1.9 table formats (cmap 4 & 12, name, OS/2, post).
 
 import { setFontLabel } from "../../core/fontLabels";
+import { setSubsetFont, subsetComplete } from "../../core/subsetFonts";
 import { cffTables } from "./cffFont";
 import type { FontProgram } from "./fonts";
 
@@ -251,9 +252,30 @@ const families = new WeakMap<object, string | null>();
 const registered = new Set<string>();
 /** the sfnt each registered family was made from (Create Outlines reads the glyphs' own outlines from it) */
 const familyBytes = new Map<string, Uint8Array>();
+const familyStyle = new Map<string, { bold: boolean; italic: boolean }>();
+
+/** An embedded font as it travels with a document: in a saved .omw (io/omw.ts), to another window (ui/windowLink.ts). */
+export interface EmbeddedFont {
+  family: string;
+  sfnt: Uint8Array;
+  /** CSS unicode-range of the characters the subset has */
+  range: string;
+  bold: boolean;
+  italic: boolean;
+  ps?: string;
+  label?: string;
+}
+const fontRecords = new Map<string, EmbeddedFont>();
+
+/** The embedded families named anywhere in this text (a document as JSON), e.g. "omw-pdf-…". */
+export const embeddedFamiliesIn = (json: string): string[] => [...new Set(json.match(/omw-pdf-[0-9a-f]+/g) ?? [])];
+export const embeddedFont = (family: string): EmbeddedFont | null => fontRecords.get(family) ?? null;
 
 /** The font program bytes (sfnt) behind an embedded font's FontFace family, or null for any other family. */
 export const embeddedFontBytes = (family: string): Uint8Array | null => familyBytes.get(family) ?? null;
+
+/** Is the embedded program behind a family bold / italic itself (else the browser thickens / slants it)? */
+export const embeddedFontStyle = (family: string) => familyStyle.get(family) ?? { bold: false, italic: false };
 
 /** CSS unicode-range of a cmap. */
 function unicodeRange(map: Map<number, number>): string {
@@ -264,6 +286,46 @@ function unicodeRange(map: Map<number, number>): string {
     else out.push([cp, cp]);
   }
   return out.map(([a, b]) => "U+" + a.toString(16) + (b > a ? "-" + b.toString(16) : "")).join(",");
+}
+
+/** Make an embedded font available under its family (once); false where there are no web fonts or it cannot be read. */
+export function useEmbeddedFont(f: EmbeddedFont): boolean {
+  if (registered.has(f.family)) return true;
+  const g = globalThis as { FontFace?: typeof FontFace; document?: Document };
+  fontRecords.set(f.family, f);
+  if (!g.FontFace || !g.document?.fonts) return false;
+  registered.add(f.family);
+  familyBytes.set(f.family, f.sfnt);
+  familyStyle.set(f.family, { bold: f.bold, italic: f.italic });
+  if (f.label) setFontLabel(f.family, f.label);
+  try {
+    // a bold (italic) program is already bold: as a face of every weight it is not thickened once more, while
+    // making regular text bold still works. The subset only answers for the characters it has; the rest come
+    // from the same font installed on this PC (by its PostScript name), when it is there.
+    const weight = f.bold ? "1 1000" : "normal";
+    const ps = f.ps?.replace(/["\\\n]/g, "");
+    const codes = f.range.split(",").map((r) => r.replace("U+", "").split("-").map((x) => parseInt(x, 16))).map(([a, b = a]) => [a, b]);
+    setSubsetFont(f.family, (cp) => codes.some(([a, b]) => cp >= a && cp <= b));
+    const half = (latin: boolean) => codes.flatMap(([a, b]) => { const x = latin ? a : Math.max(a, 0x1100), y = latin ? Math.min(b, 0x10ff) : b; return x <= y ? [`U+${x.toString(16)}-${y.toString(16)}`] : []; }).join(",");
+    const faces = [
+      ...(ps ? [[f.family, `local("${ps}")`, undefined] as const] : []),
+      [f.family, f.sfnt, f.range] as const,
+      // one script of it alone, for a text whose other script needs the stand-in (core/subsetFonts.ts)
+      ...[["latin", half(true)], ["cjk", half(false)]].flatMap(([k, r]) => (r ? [[`${f.family}-${k}`, f.sfnt, r] as const] : [])),
+    ];
+    for (const style of f.italic ? ["normal", "italic"] : ["normal"])
+      for (const [family, src, unicodeRange] of faces) {
+        const face = new g.FontFace(family, src as string | BufferSource, unicodeRange ? { weight, style, unicodeRange } : { weight, style });
+        g.document.fonts.add(face);
+        face.load().then(
+          () => typeof src === "string" && subsetComplete(f.family),
+          () => g.document?.fonts.delete(face),
+        );
+      }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -281,27 +343,10 @@ export function embeddedFontFamily(program: FontProgram): string | null {
       const sfnt = program.cff ? cffSfnt(program, map, fam) : fontFaceSfnt(program.data, map, fam);
       if (!sfnt) fam = null;
       else {
-        registered.add(fam);
-        familyBytes.set(fam, sfnt);
-        if (program.label) setFontLabel(fam, program.label);
-        try {
-          // a bold (italic) program is already bold: as a face of every weight it is not thickened once more, while
-          // making regular text bold still works. The subset only answers for the characters it has; the rest come
-          // from the same font installed on this PC (by its PostScript name), when it is there.
-          const weight = program.bold ? "1 1000" : "normal";
-          const range = unicodeRange(map);
-          const ps = program.ps?.replace(/["\\\n]/g, "");
-          for (const style of program.italic ? ["normal", "italic"] : ["normal"])
-            for (const [src, desc] of [...(ps ? [[`local("${ps}")`, { weight, style }] as const] : []), [sfnt, { weight, style, unicodeRange: range }] as const]) {
-              const face = new g.FontFace(fam, src as string | BufferSource, desc);
-              g.document.fonts.add(face);
-              face.load().catch(() => {
-                g.document?.fonts.delete(face);
-              });
-            }
-        } catch {
-          fam = null;
-        }
+        const rec: EmbeddedFont = { family: fam, sfnt, range: unicodeRange(map), bold: !!program.bold, italic: !!program.italic };
+        if (program.ps) rec.ps = program.ps;
+        if (program.label) rec.label = program.label;
+        if (!useEmbeddedFont(rec)) fam = null;
       }
     }
   }

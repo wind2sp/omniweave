@@ -363,7 +363,7 @@ async function textParts(g: PerspGrid, plane: PerspPlane, text: TextNode, d: Vec
   const snap = JSON.parse(JSON.stringify(text)) as TextNode;
   return vectors.map((v) => {
     const flat = shiftContours(pageContoursOf(v), d[0], d[1]);
-    return { ...v, name: text.name, transform: { ...IDENTITY }, persp: { plane, flat, text: snap, key: text.id, d }, contours: projectContours(g, plane, flat) };
+    return { ...v, name: text.name, opacity: text.opacity, transform: { ...IDENTITY }, persp: { plane, flat, text: snap, key: text.id, d }, contours: projectContours(g, plane, flat) };
   });
 }
 

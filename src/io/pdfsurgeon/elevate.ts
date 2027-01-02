@@ -399,7 +399,9 @@ function buildLines(a: PageAnalysis, editable: (unit: string) => boolean, prefix
   return groups.map((g, i) => textLine(g, textId(prefix, page, i), pageW));
 }
 
-const runKey = (s: TextShow) => `${s.font.id}|${Math.round(sizePxOf(s) * 100)}|${s.fill.hex}`;
+/** does it show a glyph that only the PDF's own font program has (small caps, swashes …)? */
+const ownGlyphs = (s: TextShow) => !!s.font.glyphChars && s.glyphs.some((g) => s.font.glyphChars!.has(g.ch));
+const runKey = (s: TextShow) => `${s.font.id}|${ownGlyphs(s) ? "own|" : ""}${Math.round(sizePxOf(s) * 100)}|${s.fill.hex}`;
 
 function textLine(shows: TextShow[], id: string, pageW: number): TextLine {
   const head = shows[0];
@@ -464,7 +466,8 @@ function textLine(shows: TextShow[], id: string, pageW: number): TextLine {
   const text = textRuns.map((r) => r.text).join("");
   const node = newText(text, 100, {});
   node.id = id;
-  node.name = text.trim().slice(0, 24) || t("engine.pdf.default.text");
+  // (a glyph only the PDF's font has shows as a box in the layer list)
+  node.name = text.trim().slice(0, 24).replace(/[\ue400-\uefff]/g, (c) => (shows.some((s) => s.font.glyphChars?.has(c)) ? "·" : c)) || t("engine.pdf.default.text");
   node.paragraphs = [{ ...node.paragraphs[0], id: `${id}_p0`, runs: textRuns, lineSpacing: LINE_SPACING, spaceAfter: 0 }];
   const ang = angleOf(head.start);
   const o = { x: head.glyphs[0].x0, y: head.glyphs[0].y0 };
@@ -477,6 +480,8 @@ function textLine(shows: TextShow[], id: string, pageW: number): TextLine {
 
 /** Omniweave families shown while editing (the saved PDF keeps the original font). */
 function familyOf(s: TextShow): string {
+  const own = ownGlyphs(s) && s.font.program ? embeddedFontFamily(s.font.program) : null;
+  if (own) return own;
   // the PDF base-14 families have close system equivalents with the same advance widths, so the
   // editing view keeps the original line length (Pretendard is wider than Helvetica)
   const base = s.font.baseFont.toLowerCase();

@@ -37,6 +37,8 @@ export interface FontInfo {
    * (FontFile) and Type 3 fonts.
    */
   program?: FontProgram;
+  /** the characters standing for glyphs the PDF names no character for (nameUnknownGlyphs): only `program` has them */
+  glyphChars?: Set<string>;
 }
 
 export interface FontProgram {
@@ -354,6 +356,35 @@ function toUnicodeOf(doc: SurgeonDoc, fd: PDFDict): CMapData | null {
   }
 }
 
+/** A private-use character that may stand for a glyph without one (nameUnknownGlyphs). */
+export const GLYPH_CHAR = /[\ue400-\uefff]/;
+
+/**
+ * Illustrator writes U+FFFD in ToUnicode for every glyph reached by an OpenType feature (small caps, old-style
+ * figures, swashes): different glyphs became one "�", on screen and again when the line was saved. Each of them gets
+ * a private-use character of its own (one UTF-16 unit, not used by the font otherwise), so the embedded program
+ * draws it and encode() finds its code again. Only codes with a glyph; the characters given out are returned.
+ */
+function nameUnknownGlyphs(m: CMapData, hasGlyph: (code: number) => boolean): Set<string> | undefined {
+  const codes = [...m.uni].filter(([, u]) => u === "\ufffd").map(([c]) => c);
+  // (a range starting at U+FFFD counts on into U+FFFE …: none of its codes has a character)
+  for (const r of m.uniRanges) if (r.dst === "\ufffd") for (let c = r.lo; c <= r.hi && c - r.lo < 4096; c++) if (!m.uni.has(c)) codes.push(c);
+  if (!codes.length) return undefined;
+  const taken = new Set<string>();
+  for (const [, u] of cmapEntries(m)) if (GLYPH_CHAR.test(u)) taken.add(u);
+  const out = new Set<string>();
+  let cp = 0xe400;
+  for (const c of codes.sort((a, b) => a - b)) {
+    if (!hasGlyph(c)) continue;
+    while (taken.has(String.fromCharCode(cp))) cp++;
+    if (cp > 0xefff) break;
+    const ch = String.fromCharCode(cp++);
+    m.uni.set(c, ch);
+    out.add(ch);
+  }
+  return out.size ? out : undefined;
+}
+
 /** Characters → codes, preferring the lowest code; multi-character targets (ligatures) included. */
 function reverseMap(entries: Iterable<[number, string]>): Map<string, number> {
   const rev = new Map<string, number>();
@@ -481,6 +512,8 @@ function simpleFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | null
     }
     return codeGids;
   };
+  const glyphChars = tu && emb && !emb.cff?.cid ? nameUnknownGlyphs(tu, (c) => gids().has(c)) : undefined;
+  for (const e of glyphChars ? entries : []) e[1] = unicode(e[0]);
   return {
     id,
     ref,
@@ -494,6 +527,7 @@ function simpleFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | null
     unicode,
     advance,
     used,
+    ...(glyphChars ? { glyphChars } : {}),
     ...(emb && !emb.cff?.cid
       ? {
           program: {
@@ -683,6 +717,13 @@ function compositeFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | n
       if (g > 0) fn(cp, g, code);
     }
   };
+  const glyphChars =
+    tu && progData
+      ? nameUnknownGlyphs(tu, (code) => {
+          const c = cidOf(code);
+          return c >= 0 && glyphOf(c) > 0;
+        })
+      : undefined;
   return {
     id,
     ref,
@@ -696,6 +737,7 @@ function compositeFont(doc: SurgeonDoc, fd: PDFDict, id: string, ref: PDFRef | n
     unicode,
     advance,
     used,
+    ...(glyphChars ? { glyphChars } : {}),
     ...(progData
       ? {
           program: {

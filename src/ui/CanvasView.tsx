@@ -30,7 +30,9 @@ import { PT, drawnShape, shapeName, useShapeParams, type ShapeKind } from "./dra
 import { RichTextEditor } from "./RichTextEditor";
 import { FlowEditor, PicLayoutButton } from "./FlowEditor";
 import { NOTE_EDIT_EVENT, endTyping, flowActive, flowContextPress, focusInput,flowPointerDown, flowPointerMove, flowPointerUp, isFlowPage, useDocView } from "./docFlow";
-import { pasteClipboard, pasteIsOurs, writeClipboardMarker } from "./menuActions";
+import { pasteIsOurs, writeClipboardMarker, dropObjects, packObjects, pasteOurs } from "./menuActions";
+import { dropOutside, windowsOpen } from "./windowLink";
+import { activeSessionId, switchTo } from "../core/sessions";
 import { isTyping } from "./shell/ops";
 import { cellAt, cellRect, dragEnd, expandRange, layoutTable, resizedColumns } from "../core/table";
 import { reflowPages } from "../core/flow";
@@ -1501,7 +1503,7 @@ export function CanvasView() {
       if ((e.target as HTMLElement)?.closest?.("input,textarea")) return;
       if (canvasKeys(e) && ours) {
         e.preventDefault();
-        pasteClipboard();
+        void pasteOurs();
         return;
       }
       for (const item of Array.from(e.clipboardData?.items ?? [])) {
@@ -2410,6 +2412,27 @@ export function CanvasView() {
     }
   }
 
+  /**
+   * Objects let go on another document's tab, or over another Omniweave window: copies go there and the originals stay
+   * where they were (Illustrator's drag between documents).
+   */
+  function dropElsewhere(e: React.PointerEvent, ids: string[], grab: Vec2): boolean {
+    const outside = e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight;
+    const tab = outside ? null : document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-doc-tab]")?.dataset.docTab;
+    if (!outside && (!tab || tab === activeSessionId())) return false;
+    const moving = S().gestureBase;
+    if (!moving) return false;
+    if (outside && !windowsOpen()) return false;
+    S().cancelGesture();
+    S().set({ selection: ids });
+    const cargo = packObjects(ids);
+    if (!cargo) return true;
+    if (tab) {
+      if (switchTo(tab)) dropObjects(cargo);
+    } else dropOutside(cargo, grab, e.screenX, e.screenY);
+    return true;
+  }
+
   function onPointerUp(e: React.PointerEvent) {
     if (touchUp(e)) return;
     const d = drag.current;
@@ -2462,6 +2485,7 @@ export function CanvasView() {
         else s.endGesture(d.remove ? tr("shell.hist.deleteGuide") : tr("shell.hist.moveGuide"));
         break;
       case "move":
+        if (d.moved && dropElsewhere(e, d.copies ? Object.values(d.copies) : s.selection, d.start)) break;
         if (d.moved) {
           if (currentEditMode() === "DESIGN") dropOnBoard(s.selection);
           s.endGesture(tr(d.copies ? "doc.history.duplicate" : "shell.hist.move"));

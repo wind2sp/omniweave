@@ -169,9 +169,9 @@ function shiftSel(sel: RT.Range, delta: number[]): RT.Range {
 }
 
 /** the run's font family list, as the canvas draws it (core/text.ts cssFamily) */
-const fontFamilyCss = (r: Pick<RT.RunFormat, "fontFamily" | "latinFont">) => cssFamily(r);
+const fontFamilyCss = (r: Pick<RT.RunFormat, "fontFamily" | "latinFont"> & { text?: string }) => cssFamily(r);
 
-function styleRun(span: HTMLElement, r: RT.RunFormat) {
+function styleRun(span: HTMLElement, r: RT.RunFormat & { text?: string }) {
   const st = span.style;
   // individual properties: the `font` shorthand would reset line-height
   st.fontFamily = fontFamilyCss(r);
@@ -380,7 +380,7 @@ class Engine {
         const span = document.createElement("span");
         span.dataset.fi = String(fmtIndex(s.fmt));
         if (s.pending) span.dataset.pending = "1";
-        styleRun(span, s.fmt);
+        styleRun(span, { ...s.fmt, text: s.text ?? undefined });
         if (s.text === null) span.appendChild(document.createElement("br"));
         else span.textContent = s.text;
         div.appendChild(span);

@@ -312,7 +312,6 @@
   "design.outlines.needText": "윤곽선으로 만들 글자 상자를 고르세요",
   "design.outlines.group": "윤곽선",
   "design.outlines.hist": "윤곽선 만들기",
-  "design.outlines.fallback": "글꼴 {fonts}의 윤곽을 읽을 수 없어 Pretendard 모양으로 만들었습니다",
   "design.path.hist.outlineStroke": "윤곽선",
   "design.path.hist.offset": "패스 이동",
   "design.path.hist.simplify": "단순화",

@@ -34,6 +34,9 @@ sessionHooks.closed.push((id) => {
 
 export const smartLinkOf = (session: string = activeSessionId()) => links.get(session) ?? null;
 
+/** Is this tab a smart object's content, or the document of one that is open? (It has to stay with the other tab.) */
+export const smartTied = (session: string) => links.has(session) || [...links.values()].some((l) => l.parent === session);
+
 /**
  * Tabs in the order they are to be saved when several are saved together (closing, quitting): a smart object's content
  * tab before the document it goes back into — its save changes that document, which is then saved with it.

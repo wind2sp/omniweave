@@ -21,25 +21,22 @@ import { decodePngRgba, downsample } from "../io/formats/psdWrite";
 import { rasterFromRgba } from "../io/formats/raster";
 import { openFiles } from "../io/platform";
 import { t } from "../i18n";
-import { addNode, deleteSelected, importFile, updateNodes } from "./actions";
+import { addNode, deleteSelected, importFile, updateNodes, viewportNow } from "./actions";
 import { openOrganizer } from "./pageActions";
 import { richApi } from "./RichTextEditor";
 import { useUI } from "./shell/uiStore";
+import { shareClip, windowsOpen, type ObjectsCargo } from "./windowLink";
 import { selectionBox } from "./xform";
 
 const S = () => useStore.getState();
 
 // ───────── clipboard (objects on the canvas) ─────────
 
-interface Clip {
-  /** the copied objects as they were (immutable snapshots, bottom to top) */
-  nodes: SceneNode[];
-  /** assets they refer to (images, PDFs, media, posters) */
-  assets: Record<string, AssetRef>;
+/** The copied objects as they were (immutable snapshots, bottom to top), the assets they refer to (images, PDFs, media,
+ * posters) and a token that marks the system clipboard, so a later Ctrl+V knows it still holds these objects. */
+interface Clip extends ObjectsCargo {
   /** pastes since the copy — each offset paste moves a step further */
   pastes: number;
-  /** marks the system clipboard so a later Ctrl+V knows it still holds these objects */
-  token: string;
 }
 
 let clip: Clip | null = null;
@@ -63,18 +60,59 @@ function assetIdsOf(n: SceneNode): string[] {
   return ids;
 }
 
-/** Copy the selected objects (in stacking order) to the internal clipboard. Returns how many. */
-export function copySelection(): number {
+/** These objects of the current page (in stacking order) ready to go elsewhere; null when there are none. */
+export function packObjects(ids: string[]): ObjectsCargo | null {
   const s = S();
   const page = currentPage();
-  if (!page || !s.selection.length) return 0;
-  const sel = new Set(s.selection);
-  const nodes = page.nodes.filter((n) => sel.has(n.id));
-  if (!nodes.length) return 0;
+  const sel = new Set(ids);
+  const nodes = page?.nodes.filter((n) => sel.has(n.id)) ?? [];
+  if (!nodes.length) return null;
   const assets: Record<string, AssetRef> = {};
   for (const n of nodes) for (const id of assetIdsOf(n)) if (s.doc.assets[id]) assets[id] = s.doc.assets[id];
-  clip = { nodes, assets, pastes: 0, token: uid("clip") };
-  return nodes.length;
+  return { nodes, assets, token: uid("clip"), at: Date.now() };
+}
+
+/** Copy the selected objects to the internal clipboard (and to the other windows, ui/windowLink.ts). Returns how many. */
+export function copySelection(): number {
+  const c = packObjects(S().selection);
+  if (!c) return 0;
+  clip = { ...c, pastes: 0 };
+  shareClip(c);
+  return c.nodes.length;
+}
+
+/** What was copied here last, and what another window copied after it. */
+export const copiedObjects = (): ObjectsCargo | null => (clip ? { nodes: clip.nodes, assets: clip.assets, token: clip.token, at: clip.at } : null);
+export function setCopiedObjects(c: ObjectsCargo) {
+  clip = { ...c, pastes: 0 };
+}
+
+/** Objects dragged here from another tab or window: copies with the point `grab` of them at `to` (default: their middle
+ * in the middle of the view), selected; one undo step. */
+export function dropObjects(c: ObjectsCargo, grab?: Vec2, to?: Vec2): number {
+  const page = currentPage();
+  if (!page || !c.nodes.length) return 0;
+  const from = grab ?? boxMiddle(c.nodes), at = to ?? viewMiddle();
+  return insertCopies(c, page, detachCopies(cloneNodes(c.nodes, at[0] - from[0], at[1] - from[1])), "menu.hist.paste");
+}
+const unionOf = (nodes: SceneNode[]) => {
+  const bs = nodes.map(nodeBounds);
+  const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));
+  return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y };
+};
+const boxMiddle = (nodes: SceneNode[]): Vec2 => {
+  const b = unionOf(nodes);
+  return [b.x + b.w / 2, b.y + b.h / 2];
+};
+const viewMiddle = (): Vec2 => {
+  const v = S().view, w = viewportNow();
+  return [(w.w / 2 - v.panX) / v.zoom, (w.h / 2 - v.panY) / v.zoom];
+};
+/** Would these, moved by d, be out of sight (copied in another document or window, on another part of its canvas)? */
+function outOfView(nodes: SceneNode[], d: number): boolean {
+  const v = S().view, w = viewportNow(), b = unionOf(nodes);
+  const x = (b.x + d) * v.zoom + v.panX, y = (b.y + d) * v.zoom + v.panY;
+  return x > w.w || y > w.h || x + b.w * v.zoom < 0 || y + b.h * v.zoom < 0;
 }
 
 /** Copy, then delete the originals (locked objects are copied but stay, like Delete). */
@@ -122,16 +160,22 @@ export function pasteClipboard(inPlace = false, at?: "front" | "back", pageId?: 
   if (at) inPlace = true;
   if (!inPlace) clip.pastes++;
   const d = inPlace ? 0 : PASTE_STEP * clip.pastes;
+  if (!inPlace && !pageId && outOfView(clip.nodes, d)) return dropObjects(clip);
   // placed on top of the stack: out of groups, clipped only onto a pasted layer
   const copies = detachCopies(cloneNodes(clip.nodes, d, d));
   // in front of / behind the selection: in its layer, next to it in the stack
   const sel = at && !pageId ? page.nodes.filter((n) => s.selection.includes(n.id)) : [];
   const anchor = at === "front" ? sel[sel.length - 1] : at === "back" ? sel[0] : undefined;
   if (anchor) for (const c of copies) c.groupId = anchor.groupId;
+  return insertCopies(clip, page, copies, at === "front" ? "menu.hist.pasteFront" : at === "back" ? "menu.hist.pasteBack" : "menu.hist.paste", at, anchor, !pageId);
+}
+
+function insertCopies(from: ObjectsCargo, page: Page, copies: SceneNode[], label: string, at?: "front" | "back", anchor?: SceneNode, select = true): number {
+  const s = S();
   // the clipboard outlives the document: an asset id this document already uses for other bytes gets a new id
   const assets: Record<string, AssetRef> = {};
   const renamed = new Map<string, string>();
-  for (const [id, a] of Object.entries(clip.assets)) {
+  for (const [id, a] of Object.entries(from.assets)) {
     const have = s.doc.assets[id];
     if (have && have.hash !== a.hash) {
       const nid = uid("as");
@@ -145,7 +189,7 @@ export function pasteClipboard(inPlace = false, at?: "front" | "back", pageId?: 
       if (c.type === "MEDIA" && c.posterAssetId && renamed.has(c.posterAssetId)) c.posterAssetId = renamed.get(c.posterAssetId)!;
       if ((c.type === "RASTER" || c.type === "IMAGE") && c.matte && renamed.has(c.matte.assetId)) c.matte.assetId = renamed.get(c.matte.assetId)!;
     }
-  s.commit(t(at === "front" ? "menu.hist.pasteFront" : at === "back" ? "menu.hist.pasteBack" : "menu.hist.paste"), (doc) => {
+  s.commit(t(label), (doc) => {
     for (const [id, a] of Object.entries(assets)) if (!doc.assets[id]) doc.assets[id] = a;
     const pg = draftPage(doc, page.id);
     if (!pg) return;
@@ -154,7 +198,7 @@ export function pasteClipboard(inPlace = false, at?: "front" | "back", pageId?: 
     else if (at === "front" && i >= 0) pg.nodes.splice(i + 1, 0, ...(copies as any));
     else pg.nodes.push(...(copies as any));
   });
-  if (!pageId) S().set({ selection: copies.map((c) => c.id), editingTextId: null });
+  if (select) S().set({ selection: copies.map((c) => c.id), editingTextId: null });
   return copies.length;
 }
 
@@ -230,6 +274,16 @@ export function writeClipboardMarker(e: ClipboardEvent): boolean {
 }
 
 let pasteEventSeen = false;
+let pendingToken: string | null = null;
+/** Paste what the last paste event named, waiting (3 s at most) for objects still coming from another window. */
+export async function pasteOurs(): Promise<number> {
+  for (let i = 0; pendingToken && clip?.token !== pendingToken && i < 60; i++) await new Promise((r) => setTimeout(r, 50));
+  if (pendingToken && clip?.token !== pendingToken) {
+    S().notify(t("menu.toast.nothingToPaste"));
+    return 0;
+  }
+  return pasteClipboard();
+}
 
 /**
  * Keyboard Ctrl+V: the browser's paste event normally follows and decides (pasteIsOurs). Where none comes (a
@@ -248,7 +302,11 @@ export function pasteSoon() {
  * our marker, or when it holds no image (an image copied elsewhere after our copy is pasted as an image).
  */
 export function pasteIsOurs(e: ClipboardEvent): boolean {
+  // copied in another window a moment ago, and big: on its way here
+  const token = e.clipboardData?.getData(CLIP_MIME);
+  pendingToken = token && token !== clip?.token && windowsOpen() && !Array.from(e.clipboardData?.items ?? []).some((i) => i.type.startsWith("image/")) ? token : null;
   pasteEventSeen = true;
+  if (pendingToken) return true;
   if (!clip?.nodes.length) return false;
   const data = e.clipboardData;
   if (!data) return true;

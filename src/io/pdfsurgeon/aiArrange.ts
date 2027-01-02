@@ -15,6 +15,7 @@
 
 import { readArtboardsOf, rulerOriginOf } from "./aiNative";
 import { readTextLayout } from "./aiNativeText";
+import { GLYPH_CHAR } from "./fonts";
 import type { Box } from "./aiNativeScene";
 import { apply, inv, mul, type M } from "./matrix";
 
@@ -316,7 +317,30 @@ const touches = (l: Box, b: Box) => {
 };
 const sameD = (a: M | null | undefined, b: M | null | undefined) => (!a || !b ? a === b : a.every((v, i) => Math.abs(v - b[i]) < (i < 4 ? 1e-4 : 0.02)));
 const bare = (t: string) => t.normalize("NFKC").replace(/\u2044/g, "/").replace(/[\s\u0000-\u001f\u00ad\u200b-\u200f\ufeff]/g, "");
-const sorted = (t: string) => [...t].sort().join("");
+/** Is `part` in `whole`? A glyph the PDF names no character for (fonts.ts GLYPH_CHAR, in either) matches any one character. */
+const within = (whole: string, part: string) => {
+  if (whole.includes(part)) return true;
+  if (!GLYPH_CHAR.test(whole + part)) return false;
+  for (let k = 0; k + part.length <= whole.length; k++) {
+    let j = 0;
+    while (j < part.length && (part[j] === whole[k + j] || GLYPH_CHAR.test(part[j]) || GLYPH_CHAR.test(whole[k + j]))) j++;
+    if (j === part.length) return true;
+  }
+  return false;
+};
+/** The same characters in any order; each unnamed glyph of `shown` takes one of those left over. */
+const sameChars = (shown: string, native: string) => {
+  const left = new Map<string, number>();
+  for (const c of native) left.set(c, (left.get(c) ?? 0) + 1);
+  let open = 0;
+  for (const c of shown) {
+    const n = left.get(c) ?? 0;
+    if (n) left.set(c, n - 1);
+    else if (GLYPH_CHAR.test(c)) open++;
+    else return false;
+  }
+  return [...left.values()].reduce((a, n) => a + n, 0) === open;
+};
 const num = (v: number) => {
   const r = Number(v.toFixed(9));
   return Object.is(r, -0) ? "0" : String(r);
@@ -441,7 +465,7 @@ export function arrangeArt(native: string, input: ArrangeInput): { native: strin
         if (!l) return { reason: "text not found" };
         l.move = m;
       }
-      const linked = (l: (typeof lines)[0], f: (typeof shown)[0]) => !!f.box && !!l.text && !!f.chars && (f.chars.includes(l.text) || l.text.includes(f.chars)) && (f.laid ? shared(l.box, f.box) > 0.5 : touches(l.box, f.box));
+      const linked = (l: (typeof lines)[0], f: (typeof shown)[0]) => !!f.box && !!l.text && !!f.chars && (within(f.chars, l.text) || within(l.text, f.chars)) && (f.laid ? shared(l.box, f.box) > 0.5 : touches(l.box, f.box));
       const seen = new Set<(typeof lines)[0]>();
       for (const start of lines) {
         if (!start.move || seen.has(start)) continue;
@@ -452,7 +476,7 @@ export function arrangeArt(native: string, input: ArrangeInput): { native: strin
           for (const l of lines) if (!ls.has(l) && [...fs].some((f) => linked(l, f))) ls.add(l), (grew = true);
         }
         if (!fs.size) return { reason: "text not found" };
-        if (sorted([...ls].map((l) => l.text).join("")) !== sorted([...fs].map((f) => f.chars).join(""))) return { reason: "text lines do not match" };
+        if (!sameChars([...ls].map((l) => l.text).join(""), [...fs].map((f) => f.chars).join(""))) return { reason: "text lines do not match" };
         const d = artD(start.move);
         if (d === undefined) return { reason: "artboard not found" };
         for (const l of ls) {

@@ -8,11 +8,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../core/store";
 import type { OmwDocument } from "../core/types";
 import { endRun, journalClear, journalList, journalPeek, journalRestore, journalSave, otherPagesOpenOnce, startRunOnce } from "../io/journal";
-import { activeSessionId, claimTab, isPristineActive, newSession } from "../core/sessions";
+import { activeSessionId, claimTab, isPristineActive, newSession, switchTo } from "../core/sessions";
+import { copiedObjects, dropObjects, setCopiedObjects } from "./menuActions";
+import { smartTied } from "./smartObject";
+import { startWindowLink } from "./windowLink";
 import { anyDirty, confirmAllSaved } from "./tabs";
 import { TabDialogs } from "./shell/TabDialogs";
 import { isTauri } from "../io/platform";
-import { fitCurrent, refit, viewIsFitted, isDocProtected, openAndRemember, openDemoIfRequested, openWithProgress, openStartupFile } from "./actions";
+import { fitCurrent, refit, viewIsFitted, isDocProtected, openAndRemember, openDemoIfRequested, openWithProgress, openStartupFile, listenLaunchFiles } from "./actions";
 import { dropClaimed, droppedFiles } from "./fileDrop";
 import { CanvasView } from "./CanvasView";
 import { NotesPane, SlideSorter } from "./shell/SlideMode";
@@ -246,6 +249,41 @@ export function App({ phone }: { phone?: PhoneDeskMode } = {}) {
         }
       });
   };
+
+  // other Omniweave windows: copied and dragged objects, tabs moved between them (ui/windowLink.ts); files opened from
+  // Explorer while this one runs
+  useEffect(() => {
+    if (!ready || phone) return;
+    const stop = startWindowLink({
+      clip: copiedObjects,
+      setClip: setCopiedObjects,
+      drop: (c, grab, [x, y]) => {
+        const r = document.querySelector(".canvas-wrap")?.getBoundingClientRect();
+        if (!r || useUI.getState().welcome) return;
+        const v = S().view;
+        const over = x >= r.left && y >= r.top && x < r.right && y < r.bottom;
+        dropObjects(c, grab, over ? [(x - r.left - v.panX) / v.zoom, (y - r.top - v.panY) / v.zoom] : undefined);
+      },
+      canMove: (tab) => {
+        switchTo(tab);
+        const why = isDocProtected() ? "tabs.cantMoveProtected" : smartTied(tab) ? "tabs.cantMoveSmart" : null;
+        if (why) S().notify(t(why));
+        return !why;
+      },
+      moved: (last) => {
+        if (!last) return;
+        useUI.getState().set({ welcome: true });
+        // its only document went to the other window: nothing is left to do in this one
+        if (isTauri) setTimeout(() => void import("@tauri-apps/api/window").then((w) => w.getCurrentWindow().close()).catch(() => {}), 300);
+      },
+    });
+    let off = () => {};
+    void listenLaunchFiles().then((f) => (off = f));
+    return () => {
+      stop();
+      off();
+    };
+  }, [ready]);
 
   // Shuttle autosave, only while there are unsaved edits: 1.5s after the last change, or at most once every 1 / 5 / 10
   // minutes (settings: 자동 저장 간격, as Word's / 한글's recovery interval), or not at all

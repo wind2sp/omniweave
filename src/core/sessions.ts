@@ -248,6 +248,38 @@ export function removeSession(id: string) {
   for (const f of sessionHooks.closed) f(id);
 }
 
+/** A tab as it travels to another window (ui/windowLink.ts): its document with undo history, view and file paths. */
+export interface SessionCargo {
+  snap: DocSnap;
+  parts: Record<string, unknown>;
+  meta: TabMeta;
+  handle: FileHandle | null;
+}
+
+/** The whole of tab `id`, as it is now (it stays open here). */
+export function packSession(id: string): SessionCargo | null {
+  const meta = tabMeta(id);
+  if (!meta) return null;
+  if (id === SS().active) quiesce();
+  const p = id === SS().active ? capture() : parked.get(id);
+  return p ? { ...p, meta: tabMeta(id)!, handle: openedHandleOf(id) } : null;
+}
+
+/** Open a tab that came from another window, before the tab at `to` (default: last), and make it active. */
+export function adoptSession(c: SessionCargo, to?: number): string {
+  const from = SS().active, reuse = isPristineActive();
+  quiesce();
+  if (!reuse) parked.set(from, capture());
+  const id = reuse ? from : uid("ds");
+  apply({ snap: c.snap, parts: c.parts });
+  const meta = metaFromStore(id, { ...c.meta, id, seq: ++seqCounter, busy: undefined, claimed: true });
+  useSessions.setState({ tabs: reuse ? SS().tabs.map((t) => (t.id === id ? meta : t)) : [...SS().tabs, meta], active: id });
+  setOpenedHandle(id, c.handle);
+  if (to !== undefined) moveTab(id, to);
+  for (const f of sessionHooks.switched) f(from, id);
+  return id;
+}
+
 /** Move a tab to another index (drag to reorder). Pinned tabs stay in front of the others. */
 export function moveTab(id: string, to: number) {
   const tabs = [...SS().tabs];

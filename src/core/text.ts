@@ -2,6 +2,7 @@
 // Line breaking works on grapheme clusters (Intl.Segmenter) so Hangul syllables and
 // combining sequences are never split. "keep-all" breaks only between 어절 (space-separated words).
 
+import { familyForText } from "./subsetFonts";
 import type { TextNode, TextParagraph, TextRun } from "./types";
 import { toPx } from "./style/len";
 import { wordAscent, wordLineHeight, wordMultipleOf } from "./lineSpacing";
@@ -219,11 +220,13 @@ function docFamily(name: string): string {
  * font and Hangul (missing from Latin fonts) the East Asian one — Word's choice by character range. A Latin
  * font that has Hangul of its own (a Korean font) goes after the East Asian font, so Hangul keeps the East Asian one.
  */
-export function cssFamily(r: Pick<TextRun, "fontFamily" | "latinFont">): string {
+export function cssFamily(r: Pick<TextRun, "fontFamily" | "latinFont"> & { text?: string }): string {
   const latin = r.latinFont && r.latinFont !== r.fontFamily ? r.latinFont : "";
   if (r.fontFamily?.startsWith("Omni Stroke")) askStrokeFont();
   if ((!r.fontFamily || r.fontFamily === "Pretendard") && !latin) return FONT_FALLBACK;
   const f = r.fontFamily || "";
+  const own = f.startsWith("omw-pdf-") ? familyForText(f, r.text) : f;
+  if (own !== f) return `${own ? cssString(own) + ", " : ""}${DOC_FALLBACK}`;
   const names = latin ? (CJK_FONT.test(latin) && f ? [f, latin] : [latin, ...(f ? [f] : [])]) : [f];
   const serif = SERIF_NAME.test(f || latin);
   return `${names.map(docFamily).join(", ")}, ${serif ? SERIF_FALLBACK + ", " : ""}${DOC_FALLBACK}`;
@@ -240,7 +243,7 @@ function askStrokeFont() {
   void import("../io/formats/cad/strokeInstall").then((m) => m.installStrokeFontForDocument()).catch(() => (strokeAsked = false));
 }
 
-export function cssFont(r: Pick<TextRun, "bold" | "italic" | "fontSize" | "fontFamily"> & { latinFont?: string }): string {
+export function cssFont(r: Pick<TextRun, "bold" | "italic" | "fontSize" | "fontFamily"> & { latinFont?: string; text?: string }): string {
   return `${r.italic ? "italic " : ""}${r.bold ? 700 : 400} ${r.fontSize}px ${cssFamily(r)}`;
 }
 

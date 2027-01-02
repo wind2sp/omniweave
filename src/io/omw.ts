@@ -18,6 +18,7 @@
 // The readable mirrors are for interoperability; loading uses the scene graph + threads, and every thread is
 // verified against its hash on load. Readers accept containers 1 and 2.
 
+import { embeddedFamiliesIn, embeddedFont, useEmbeddedFont, type EmbeddedFont } from "./pdfsurgeon/pdfFonts";
 import { t } from "../i18n";
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { Encoder, decode } from "cbor-x";
@@ -247,6 +248,12 @@ export function packOmw(doc0: OmwDocument, history0: HistoryEntry[] = [], opts: 
     files[name] = [b, { level: assetLevel(a.mime, b) }];
     assetCount++;
   }
+  // fonts of an opened .ai / PDF its texts use: not on this PC, so the file brings them along
+  const fonts = embeddedFamiliesIn(JSON.stringify([saved, withHistory ? history.map((e) => e.doc) : []], (k, v) => (k === "assets" || ArrayBuffer.isView(v) ? undefined : v))).flatMap((f) => embeddedFont(f) ?? []);
+  if (fonts.length) {
+    for (const f of fonts) files[`fonts/${f.family}.otf`] = [f.sfnt, { level: 6 }];
+    files["fonts/index.json"] = strToU8(JSON.stringify(fonts.map(({ sfnt: _, ...f }) => f)));
+  }
   // plain-text preview for search/indexers
   files["documents/preview.txt"] = strToU8(
     allPages.flatMap((p) => p.nodes.filter((n) => n.type === "TEXT").map((n) => (n.type === "TEXT" ? plainText(n) : ""))).join("\n\n"),
@@ -299,6 +306,15 @@ export function unpackOmw(bytes: Uint8Array): UnpackResult {
   const sg = files["scene_graph2.cbor"] ?? files["scene_graph.cbor"];
   if (!sg) throw new Error(t("engine.omw.noSceneGraph"));
   const graph = decode(sg);
+  try {
+    if (files["fonts/index.json"])
+      for (const f of JSON.parse(strFromU8(files["fonts/index.json"])) as Omit<EmbeddedFont, "sfnt">[]) {
+        const sfnt = files[`fonts/${f.family}.otf`];
+        if (sfnt && embeddedFamiliesIn(f.family)[0] === f.family) useEmbeddedFont({ ...f, sfnt });
+      }
+  } catch {
+    /* unreadable fonts never block opening: the texts show in the stand-in font */
+  }
 
   // assets first: derived tiles are decoded from them
   let missingAssets = 0, corruptAssets = 0;

@@ -20,6 +20,7 @@
 
 import { rgbToCmyk } from "./cmyk";
 import { arrangeArt, type ArrangeInput, type FrameMatrixEdit } from "./aiArrange";
+import { GLYPH_CHAR } from "./fonts";
 import { mul } from "./matrix";
 import { PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef } from "pdf-lib";
 import { Unzlib } from "fflate";
@@ -574,6 +575,21 @@ export function editTextDocument(native: string, edits: AiTextEdit[]): { native:
       const part = storyPart(from, to, state.map((st) => st.text));
       if (part) [from, to] = [part.from, part.to], find((s) => s);
     }
+    // glyphs the PDF names no character for (small caps, old-style figures …) stand for any one character of the story
+    if (!count && GLYPH_CHAR.test(from) && [...from].some((c) => c.trim() && !GLYPH_CHAR.test(c))) {
+      const F = foldSpaces(from);
+      state.forEach((st, i) => {
+        const hay = foldSpaces(st.text);
+        for (let k = 0; k + F.length <= hay.length; k++) {
+          let j = 0;
+          while (j < F.length && (F[j] === hay[k + j] || (GLYPH_CHAR.test(F[j]) && hay[k + j] !== "\r"))) j++;
+          if (j < F.length) continue;
+          count++;
+          hit = i;
+          at = k;
+        }
+      });
+    }
     if (count !== 1) return { reason: count ? "text found more than once" : "text not found" };
     const st = state[hit];
     if (!stories[hit].runs.length) return { reason: "story runs not understood" };
@@ -582,6 +598,8 @@ export function editTextDocument(native: string, edits: AiTextEdit[]): { native:
     while (pre < from.length && pre < to.length && from[pre] === to[pre]) pre++;
     let suf = 0;
     while (suf < from.length - pre && suf < to.length - pre && from[from.length - 1 - suf] === to[to.length - 1 - suf]) suf++;
+    // such a glyph put somewhere else: its character is not known, so it cannot be written
+    if (GLYPH_CHAR.test(to.slice(pre, to.length - suf))) return { reason: "glyph without a character" };
     const pos = at + pre, del = from.length - pre - suf, ins = to.length - pre - suf;
     st.text = st.text.slice(0, pos) + to.slice(pre, to.length - suf) + st.text.slice(pos + del);
     st.runs = st.runs.map((r) => editRuns(r, pos, del, ins, pre === 0));

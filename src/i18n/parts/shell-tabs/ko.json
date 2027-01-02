@@ -15,6 +15,8 @@
   "tabs.pinned": "고정됨",
   "tabs.unsaved": "저장하지 않은 변경 있음",
   "tabs.busy": "여는 중…",
+  "tabs.cantMoveProtected": "비밀번호가 걸린 문서는 다른 창으로 옮길 수 없습니다",
+  "tabs.cantMoveSmart": "고급 개체를 따로 열어 둔 동안에는 그 탭과 원본 문서를 다른 창으로 옮길 수 없습니다",
   "tabs.alreadyOpen": "“{name}” 파일은 이미 열려 있어 그 탭으로 옮겼습니다",
   "tabs.searchCommands": "명령 검색",
   "tabs.searchTip": "메뉴의 모든 명령을 이름으로 찾아 실행",

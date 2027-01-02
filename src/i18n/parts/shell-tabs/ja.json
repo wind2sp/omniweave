@@ -15,6 +15,8 @@
   "tabs.pinned": "固定済み",
   "tabs.unsaved": "未保存の変更があります",
   "tabs.busy": "開いています…",
+  "tabs.cantMoveProtected": "パスワードで保護された文書は別のウィンドウに移動できません",
+  "tabs.cantMoveSmart": "スマートオブジェクトを別のタブで開いている間は、そのタブと元の文書を別のウィンドウに移動できません",
   "tabs.alreadyOpen": "「{name}」はすでに開いているため、そのタブに切り替えました",
   "tabs.searchCommands": "コマンドを検索",
   "tabs.searchTip": "メニューのコマンドを名前で探して実行",

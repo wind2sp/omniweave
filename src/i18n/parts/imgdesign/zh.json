@@ -312,7 +312,6 @@
   "design.outlines.needText": "请选择要创建轮廓的文字框",
   "design.outlines.group": "轮廓",
   "design.outlines.hist": "创建轮廓",
-  "design.outlines.fallback": "无法读取字体 {fonts} 的轮廓，已用 Pretendard 的字形创建",
   "design.path.hist.outlineStroke": "轮廓化描边",
   "design.path.hist.offset": "偏移路径",
   "design.path.hist.simplify": "简化",

@@ -312,7 +312,6 @@
   "design.outlines.needText": "Select a text box to turn into outlines",
   "design.outlines.group": "Outlines",
   "design.outlines.hist": "Create Outlines",
-  "design.outlines.fallback": "Couldn't read the outlines of {fonts}: made with Pretendard's shapes",
   "design.path.hist.outlineStroke": "Outline Stroke",
   "design.path.hist.offset": "Offset Path",
   "design.path.hist.simplify": "Simplify",

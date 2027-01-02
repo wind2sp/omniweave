@@ -4,6 +4,8 @@ use std::path::PathBuf;
 mod mobile;
 #[cfg(desktop)]
 mod portable;
+#[cfg(windows)]
+mod windows_link;
 mod spell;
 
 /// The files on the command line: a double-click or "Open with" (`"<exe>" "%1"`), files dropped on the exe, or a
@@ -41,18 +43,24 @@ fn startup_paths() -> Vec<PathBuf> {
     launch_paths(&args, std::env::current_dir().ok().as_deref(), |p| p.is_file())
 }
 
-/// The files the app was launched with (file association, "Open with", files dropped on the exe, CLI), in order.
-/// The window opens each in its own tab (ui/actions.ts openStartupFile).
+/// The files this window was asked to open: the ones the app was launched with (file association, "Open with", files
+/// dropped on the exe, CLI), then the ones later starts handed over (src/windows_link.rs), in order.
+pub(crate) fn launched() -> &'static std::sync::Mutex<Vec<PathBuf>> {
+    static LIST: std::sync::OnceLock<std::sync::Mutex<Vec<PathBuf>>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| std::sync::Mutex::new(startup_paths()))
+}
+
+/// All of them; the window opens each in its own tab, once (ui/actions.ts openStartupFile keeps count).
 #[tauri::command]
 fn startup_files() -> Vec<String> {
-    startup_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect()
+    launched().lock().unwrap().iter().map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
 /// Bytes of launch file `index` (default the first). Read here (not through the fs plugin scope) because the user
 /// chose it by double-clicking; only the launch files can be read this way.
 #[tauri::command]
 fn startup_bytes(index: Option<usize>) -> Result<tauri::ipc::Response, String> {
-    let p = startup_paths().into_iter().nth(index.unwrap_or(0)).ok_or("no startup file")?;
+    let p = launched().lock().unwrap().get(index.unwrap_or(0)).cloned().ok_or("no startup file")?;
     std::fs::read(&p).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
 
@@ -295,6 +303,14 @@ pub fn run() {
     if args.iter().any(|a| a == "--selftest") {
         std::process::exit(selftest(&ctx));
     }
+    // files while another copy is running: they open there, in tabs, and this process is done
+    #[cfg(windows)]
+    if !args.iter().any(|a| a == "--update-check" || a == "--update-test") {
+        let files = startup_paths();
+        if !files.is_empty() && windows_link::hand_over(&ctx.config().identifier, &files) {
+            return;
+        }
+    }
     // leftovers of a finished portable update (`.new.exe`, `.exe.old`); the old process may still be closing
     #[cfg(desktop)]
     if let Ok(exe) = std::env::current_exe() {
@@ -319,7 +335,7 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![startup_files, startup_bytes, is_portable, is_store_package, installer_language, update_log, update_diag, update_test_mode, portable::portable_update_download, portable::portable_update_finish, spell::spell_languages, spell::spell_check, spell::spell_suggest, spell::spell_add, spell::spell_ignore]);
+        .invoke_handler(tauri::generate_handler![startup_files, startup_bytes, is_portable, is_store_package, installer_language, update_log, update_diag, update_test_mode, portable::portable_update_download, portable::portable_update_finish, #[cfg(windows)] windows_link::cursor_here, spell::spell_languages, spell::spell_check, spell::spell_suggest, spell::spell_add, spell::spell_ignore]);
     #[cfg(mobile)]
     let builder = builder.manage(OpenedFiles::default()).invoke_handler(tauri::generate_handler![opened_files, mobile::share_bytes, mobile::content_name, mobile::scan_photo, mobile::stage_put, mobile::share_staged, mobile::save_staged, mobile::print_staged, mobile::present_mode, mobile::persist_uri, mobile::can_write_uri, mobile::received_log, mobile::received_note, startup_files, startup_bytes, is_portable, is_store_package, installer_language, update_log, update_diag, update_test_mode, spell::spell_languages, spell::spell_check, spell::spell_suggest, spell::spell_add, spell::spell_ignore]);
     builder
@@ -362,6 +378,8 @@ fn opened_files(state: tauri::State<OpenedFiles>) -> Vec<String> {
 #[cfg(desktop)]
 fn desktop_setup(app: &mut tauri::App) {
     use tauri::Manager;
+    #[cfg(windows)]
+    windows_link::listen(app.handle());
     if update_qa_env(&app.config().identifier) {
         // QA run: out of sight but not hidden (a hidden WebView2 may hold its page back)
         if let Some(w) = app.get_webview_window("main") {

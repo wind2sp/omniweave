@@ -15,6 +15,8 @@
   "tabs.pinned": "Pinned",
   "tabs.unsaved": "Unsaved changes",
   "tabs.busy": "Opening…",
+  "tabs.cantMoveProtected": "A password-protected document cannot move to another window",
+  "tabs.cantMoveSmart": "While a smart object is open in its own tab, that tab and its parent document cannot move to another window",
   "tabs.alreadyOpen": "“{name}” is already open — switched to its tab",
   "tabs.searchCommands": "Search commands",
   "tabs.searchTip": "Find any menu command by name and run it",
