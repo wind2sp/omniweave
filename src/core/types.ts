@@ -915,6 +915,8 @@ export interface PdfCover {
   w: number;
   h: number;
   color: string;
+  /** PDF Surgeon's marker: the pictures of the page that are objects (io/pdfsurgeon/index.ts somePicturesMark) */
+  items?: number[];
 }
 
 export interface PdfNode extends NodeBase {
@@ -1334,7 +1336,7 @@ export interface PageSource {
    * Illustrator: the pictures placed from the file's native data because its PDF part did not show them as Illustrator
    * does (io/pdfsurgeon/aiPictures.ts), by node id: how each looked when opened, and whether the PDF part has it so
    */
-  aiPictures?: Record<string, { sig: string; pdf: boolean }>;
+  aiPictures?: Record<string, { sig: string; pdf: boolean; whole?: string }>;
   /** Photoshop round-trip map (io/formats/psd.ts → psdWrite.ts); absent for other formats */
   psd?: PsdSourceMeta;
   /** PSD self-score against the file's merged image (core/fidelity); a view cache, never written into exports */

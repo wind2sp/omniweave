@@ -107,7 +107,7 @@ function pngOf(n: ImageNode): Uint8Array {
 }
 
 /** Picture pixels (y down) → page px as a node transform, or null when it is skewed. */
-function placed(m: M, w: number, h: number): Transform | null {
+export function placedPicture(m: M, w: number, h: number): Transform | null {
   // unit square (y up) → picture pixels (y down)
   const p = mul([1 / w, 0, 0, -1 / h, 0, 1], m);
   const sx = Math.hypot(p[0], p[1]), det = p[0] * p[3] - p[1] * p[2];
@@ -187,10 +187,15 @@ export async function aiPictures(bytes: Uint8Array): Promise<[number, AiPagePict
     // picture, art split in tiles …) means the two parts cannot be matched picture by picture
     const size = sizes(native.art);
     if ([...free].some((d) => !size.has(`${d.it.w}x${d.it.h}`))) return;
-    const ok = (p: (typeof pics)[number]) => !p.l.odd && !p.n.jpeg && !!placed(p.m, p.n.w, p.n.h);
+    const ok = (p: (typeof pics)[number]) => !p.l.odd && !p.n.jpeg && !!placedPicture(p.m, p.n.w, p.n.h);
     const strip = pics.every((p) => ok(p) && pair.get(p)?.exact !== false);
     // the PDF shows them all: nothing has to be put right, so only where taking them out of it cannot change the look
-    if (pics.every((p) => pair.get(p)?.pdf) && (!pics.length || !strip || (effects ??= hasEffectPictures(text!)) || buried(doc, page))) return;
+    if (pics.every((p) => pair.get(p)?.pdf)) {
+      if (!pics.length) return;
+      // (what an effect drew is no picture of its own: none of this page's is taken out, pdfPictures.ts included)
+      if ((effects ??= hasEffectPictures(text!))) return void out.push([page, { strip: false, pictures: [] }]);
+      if (!strip || buried(doc, page)) return;
+    }
     const pictures = pics
       .filter((p) => ok(p) && (strip || !pair.has(p)))
       .map((p): AiPicture => {
@@ -206,7 +211,7 @@ export async function aiPictures(bytes: Uint8Array): Promise<[number, AiPagePict
           w,
           h,
           name: p.l.name,
-          transform: placed(p.m, w, h)!,
+          transform: placedPicture(p.m, w, h)!,
           ...(cut ? { crop: c } : {}),
           opacity: Math.round(p.l.opacity * 1000) / 1000,
           blendMode: blendOf(p.l.mode),

@@ -94,7 +94,7 @@ describe("PDF Surgeon — generated PDFs", () => {
       for (const p of [0, 2]) expect(contentParts(sd, p).map(String)).toEqual(contentParts(orig, p).map(String));
     });
 
-    it(`(b2) Korean line in a subset CID font re-encodes kept glyphs and falls back only for new ones (${kind})`, async () => {
+    it(`(b2) Korean line in a subset CID font re-encodes kept glyphs; a new one takes its script to the fallback font (${kind})`, async () => {
       const bytes = await samplePdf({ objectStreams });
       const doc = await openSurgeonDoc(bytes);
       const el = elevatePage(doc, 0, { prefix: PREFIX, vectors: false });
@@ -105,10 +105,10 @@ describe("PDF Surgeon — generated PDFs", () => {
       const r1 = await save(doc, new Map([[0, reuse]]), false);
       expect(r1.report.fallbackChars).toEqual([]);
       expect((await pageText(await openJs(r1.bytes), 0)).map((t) => t.str).join("|")).toContain("둘째 한글 문장");
-      // a new syllable is missing from the subset → only it uses the fallback font
+      // a new syllable is missing from the subset → the Hangul uses the fallback font as a whole, as on screen
       const fresh = editLine(el.nodes, ko, "한글 문장 셋째");
       const r2 = await save(doc, new Map([[0, fresh]]), false);
-      expect(r2.report.fallbackChars.sort()).toEqual(["셋"]);
+      expect(r2.report.fallbackChars.sort()).toEqual([..."글문셋장째한"]);
       const txt = (await pageText(await openJs(r2.bytes), 0)).map((t) => t.str).join("");
       expect(txt).toContain("셋");
     });

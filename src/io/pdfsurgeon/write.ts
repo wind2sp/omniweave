@@ -5,7 +5,7 @@
 // stream stay identical, unchanged streams/objects/pages are not touched at all, and the result is
 // an incremental update appended to the original file.
 
-import { PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFStream, type PDFFont } from "pdf-lib";
+import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFStream, type PDFFont } from "pdf-lib";
 import { applyTransform, invertTransform, scaleYOf } from "../../core/geom";
 import type { ImageNode, Contour, PdfCover, SceneNode, TextNode, Transform, VectorNode } from "../../core/types";
 import { contentParts, dictOf, hasIllustratorData, inherited, look, pageDict, pageView, type SurgeonDoc } from "./document";
@@ -27,6 +27,8 @@ import { pathTextGlyphs } from "../../core/pathText";
 import type { Paint } from "../../core/style/types";
 import { drawableGradient, gradientFades, shadingDict, type GradientPaint } from "../pdfGradient";
 import { PDF_BLEND } from "../../core/style/blend";
+import { isLatinCode } from "../../core/subsetFonts";
+import type { FontInfo } from "./fonts";
 
 export interface PageEditInput {
   /** page index in the original PDF */
@@ -45,7 +47,7 @@ export interface PageEditInput {
    * Pictures placed from Illustrator's native data (aiPictures.ts), by node id. `view`: every picture of the page comes
    * out (the editor's background). `out`: the page was elevated with them out (index.ts PICTURES_MARK). `write`: pictures the PDF part lacks are written although nobody changed them.
    */
-  pictures?: { refs: Record<string, AiPictureRef>; out?: boolean; view?: boolean; write?: boolean };
+  pictures?: { refs: Record<string, AiPictureRef>; out?: boolean | readonly number[]; view?: boolean; write?: boolean };
   /** Omniweave's own page data to keep in the page (the perspective grid; io/pdfsurgeon/omwPiece.ts); omitted = left as it is */
   omw?: OmwPageData | null;
 }
@@ -54,6 +56,8 @@ export interface PageEditInput {
 export interface AiPictureRef {
   sig: string;
   pdf: boolean;
+  /** read without its empty margins (pdfPictures.ts): the whole picture's size and place */
+  whole?: string;
 }
 const r3 = (v: number | undefined) => (v === undefined ? "" : Math.round(v * 1000) / 1000);
 export const pictureSig = (n: ImageNode) =>
@@ -62,6 +66,10 @@ export const pictureSig = (n: ImageNode) =>
 export interface SaveOptions extends ElevateOptions {
   /** fallback font (TTF/OTF) for characters the original font cannot show and for added text */
   fallbackFont?: () => Promise<Uint8Array>;
+  /** its bold face, for bold text (without it bold is a stroke around the regular face) */
+  boldFallbackFont?: () => Promise<Uint8Array>;
+  /** the font a PDF font's PostScript name means, when this PC has it and it may be embedded: the screen draws with it */
+  installedFont?: (name: string) => Promise<Uint8Array | null>;
   /** bytes of an image asset for added image nodes */
   imageBytes?: (assetId: string) => { bytes: Uint8Array; mime: string } | undefined;
   /** original page indices to keep, in output order (default: every page, unchanged order) */
@@ -183,7 +191,7 @@ const mStr = (m: readonly number[]) => m.map((v) => num(v)).join(" ");
 class Session {
   readonly dirty: PDFRef[] = [];
   readonly report: SaveReport = { changed: false, editedText: 0, deletedText: 0, editedVectors: 0, deletedVectors: 0, addedNodes: 0, fallbackChars: [], illustratorDataRemoved: false, illustratorDataUpdated: false, illustratorNote: "", skipped: [], pagesReordered: false };
-  private fallback: Promise<PDFFont | null> | null = null;
+  private faces = new Map<string, Promise<Face | null>>();
   private fbNames = new Map<string, string>();
   private imgNames = new Map<string, { ref: PDFRef; w: number; h: number } | null>();
   readonly splices = new Map<string, Splice[]>();
@@ -200,53 +208,75 @@ class Session {
     list.push(s);
   }
 
-  async fallbackFont(): Promise<PDFFont | null> {
-    if (!this.fallback) {
-      this.fallback = (async () => {
-        if (!this.opts.fallbackFont) return null;
-        const bytes = await this.opts.fallbackFont();
+  private face(key: string, load: () => Promise<Uint8Array | null>, bold: boolean, own: boolean): Promise<Face | null> {
+    let f = this.faces.get(key);
+    if (!f) {
+      f = (async () => {
+        const bytes = await load();
+        if (!bytes) return null;
         this.doc.pdf.registerFontkit((await import("@pdf-lib/fontkit")).default); // loaded on first use
-        const f = await this.doc.pdf.embedFont(bytes, { subset: true });
-        padTtfSubsetGlyphs((f as unknown as { embedder?: { subset?: object } }).embedder?.subset); // fontkit short-loca bug
-        return f;
+        // named as subsets are (ABCDEF+NanumSquareB): reopened, the name leads to the font itself
+        const fontkit = (await import("@pdf-lib/fontkit")).default;
+        const ps = (fontkit.create(bytes) as unknown as { postscriptName?: string }).postscriptName?.replace(/[^\x21-\x7e]|[()<>[\]{}/%#+]/g, "") || "Font";
+        // no ligatures: letters keep the line's spacing one by one, as on screen
+        const font = await this.doc.pdf.embedFont(bytes, { subset: true, customName: `${subsetTag(this.doc.ctx.largestObjectNumber)}+${ps}`, features: { liga: false, clig: false } });
+        padTtfSubsetGlyphs((font as unknown as { embedder?: { subset?: object } }).embedder?.subset); // fontkit short-loca bug
+        return { key, font, chars: new Set(font.getCharacterSet()), bold, own };
       })();
+      this.faces.set(key, f);
     }
-    return this.fallback;
+    return f;
   }
 
-  private fbChars: Set<number> | null = null;
+  /** the app's own stand-in font, in its bold face where there is one */
+  private async plainFace(bold: boolean): Promise<Face | null> {
+    const { fallbackFont, boldFallbackFont } = this.opts;
+    if (bold && boldFallbackFont) return this.face("bold", boldFallbackFont, true, false);
+    return fallbackFont ? this.face("regular", fallbackFont, false, false) : null;
+  }
+
+  /** the installed font a PDF font's name means (a font that cannot be read counts as not installed) */
+  private ownFace(f: FontInfo): Promise<Face | null> | null {
+    const get = this.opts.installedFont;
+    if (!get || !f.baseFont) return null;
+    return this.face(`own ${f.baseFont}`, () => get(f.baseFont), f.bold, true).catch(() => null);
+  }
 
   /**
-   * Text the fallback font can actually draw: characters it lacks (Hanja, emoji with Pretendard…)
-   * would otherwise be written as .notdef — empty boxes that copy as U+0000 — so they are left out
-   * and reported. Control characters (tab…) become spaces.
+   * `text` in stand-in fonts: in `like` itself when this PC has it, else in the app's font. Characters none of them has
+   * (Hanja, emoji with Pretendard…) would be written as .notdef — empty boxes that copy as U+0000 — so they are left out
+   * and reported. Control characters (tab…) become spaces. Null without any stand-in font.
    */
-  async fallbackDrawable(text: string): Promise<string> {
-    const f = await this.fallbackFont();
-    if (!f) return text;
-    this.fbChars ??= new Set(f.getCharacterSet());
-    let out = "";
+  async standIn(text: string, bold: boolean, like?: FontInfo): Promise<{ face: Face; text: string }[] | null> {
+    const own = like ? await this.ownFace(like) : null;
+    let plain: Face | null = null;
+    const out: { face: Face; text: string }[] = [];
     const missing = new Set<string>();
-    for (const ch of text.replace(/[\u0000-\u001f\u007f]/g, " ")) {
-      if (this.fbChars.has(ch.codePointAt(0)!)) out += ch;
-      else if (/\s/.test(ch)) out += " ";
-      else missing.add(ch);
+    for (let ch of text.replace(/[\u0000-\u001f\u007f]/g, " ")) {
+      const has = (f: Face | null) => !!f?.chars.has(ch.codePointAt(0)!);
+      if (!has(own)) plain ??= await this.plainFace(bold);
+      if (!own && !plain) return null;
+      if (!has(own) && !has(plain) && /\s/.test(ch)) ch = " ";
+      const face = has(own) ? own! : has(plain) ? plain! : null;
+      const last = out[out.length - 1];
+      if (!face) missing.add(ch);
+      else if (last?.face === face) last.text += ch;
+      else out.push({ face, text: ch });
     }
     if (missing.size) this.report.skipped.push(t("engine.pdf.edit.charsDropped", { chars: [...missing].join("") }));
     return out;
   }
 
-  fallbackFontIfLoaded(): Promise<PDFFont | null> | null {
-    return this.fallback;
+  /** every stand-in font used so far */
+  async usedFaces(): Promise<Face[]> {
+    return (await Promise.all([...this.faces.values()].map((f) => f.catch(() => null)))).flatMap((f) => (f && [...this.fbNames.keys()].some((k) => k.endsWith(`|${f.key}`)) ? [f] : []));
   }
 
-  /** resource name of the fallback font in the given resource owner */
-  async fallbackName(owner: ResOwner): Promise<string | null> {
-    const f = await this.fallbackFont();
-    if (!f) return null;
-    const k = owner.key;
+  /** resource name of a stand-in font in the given resource owner */
+  faceName(owner: ResOwner, f: Face): string {
+    const k = `${owner.key}|${f.key}`;
     let n = this.fbNames.get(k);
-    if (!n) this.fbNames.set(k, (n = addResource(this, owner, "Font", f.ref, "OmwFb")));
+    if (!n) this.fbNames.set(k, (n = addResource(this, owner, "Font", f.font.ref, "OmwFb")));
     return n;
   }
 
@@ -288,6 +318,18 @@ class Session {
     return { name: addResource(this, owner, "XObject", e.ref, "OmwIm"), w: e.w, h: e.h };
   }
 }
+
+/** A font the file did not have: letters typed that its own subset lacks, and added text. */
+interface Face {
+  key: string;
+  font: PDFFont;
+  chars: Set<number>;
+  bold: boolean;
+  /** the document's own font, found on this PC (not a substitute) */
+  own: boolean;
+}
+
+const subsetTag = (n: number) => [...Array(6).keys()].map((i) => String.fromCharCode(65 + (Math.floor(n / 26 ** i) + i * 7) % 26)).join("");
 
 /** Who owns the resources of a stream: a page dictionary or a Form XObject dictionary. */
 interface ResOwner {
@@ -370,17 +412,58 @@ function neutralizeText(se: Session, line: TextLine, ops: Op[]) {
   }
 }
 
+/**
+ * `text` for writing in `font`: as on screen (core/subsetFonts.ts), a script with a letter the font lacks is written in
+ * the stand-in as a whole — never two fonts inside a word.
+ */
+function byScript(font: FontInfo, text: string): { text: string; bytes: Uint8Array | null }[] {
+  const segs = font.encode(text);
+  const priv = (cp: number) => cp >= 0xe000 && cp <= 0xf8ff;
+  let latin = false, cjk = false;
+  for (const s of segs)
+    if (!s.bytes)
+      for (const ch of s.text.match(/[\p{L}\p{N}]/gu) ?? []) {
+        if (isLatinCode(ch.codePointAt(0)!)) latin = true;
+        else cjk = true;
+      }
+  if (!latin && !cjk) return segs;
+  const parts: { text: string; own: boolean }[] = [];
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!;
+    const own = priv(cp) || !(isLatinCode(cp) ? latin : cjk);
+    const last = parts[parts.length - 1];
+    if (last?.own === own) last.text += ch;
+    else parts.push({ text: ch, own });
+  }
+  return parts.flatMap((p) => (p.own ? font.encode(p.text) : [{ text: p.text, bytes: null }]));
+}
+
+/** Show operator of `text` in a stand-in font, kerned as the screen kerns it. */
+function showKerned(f: PDFFont, text: string): { op: string; kern: number } {
+  const hex = f.encodeText(text).toString().slice(1, -1);
+  const fk = (f as unknown as { embedder: { font: { unitsPerEm: number; layout(t: string, x?: object): { glyphs: { advanceWidth: number }[]; positions: { xAdvance: number }[] } } } }).embedder.font;
+  const { glyphs, positions } = fk.layout(text, { liga: false, clig: false });
+  let op = "", from = 0, kern = 0;
+  for (let i = 0; i < glyphs.length - 1; i++) {
+    const d = ((positions[i]?.xAdvance ?? glyphs[i].advanceWidth) - glyphs[i].advanceWidth) / fk.unitsPerEm;
+    if (Math.abs(d) < 5e-4) continue;
+    op += `<${hex.slice(from, (i + 1) * 4)}> ${num(-d * 1000)} `;
+    from = (i + 1) * 4;
+    kern += d;
+  }
+  return { op: op ? `[${op}<${hex.slice(from)}>] TJ` : `<${hex}> Tj`, kern };
+}
+
 /** Width in unscaled text space (before Tz) of `text` written the way emitText writes it with `sh`'s state. */
 async function writtenWidth(se: Session, sh: TextLine["runs"][0]["show"], text: string): Promise<number | null> {
   let w = 0;
-  for (const seg of sh.font.encode(text)) {
+  for (const seg of byScript(sh.font, text)) {
     if (seg.bytes) {
       for (const { code, len } of sh.font.codes(seg.bytes)) w += sh.font.advance(code) * sh.fontSize + sh.tc + (code === 32 && len === 1 ? sh.tw : 0);
     } else {
-      const font = await se.fallbackFont();
-      if (!font) return null;
-      const d = await se.fallbackDrawable(seg.text);
-      if (d) w += font.widthOfTextAtSize(d, sh.fontSize) + sh.tc * [...d].length;
+      const parts = await se.standIn(seg.text, sh.font.bold, sh.font);
+      if (!parts) return null;
+      for (const p of parts) w += p.face.font.widthOfTextAtSize(p.text, sh.fontSize) + showKerned(p.face.font, p.text).kern * sh.fontSize + sh.tc * [...p.text].length;
     }
   }
   return w;
@@ -439,19 +522,20 @@ async function emitText(se: Session, model: PageModel, line: TextLine, cur: Text
         if (Math.abs(extra) > 1e-4 && Math.abs(extra) < Math.abs(sh.fontSize) * 0.4) tc += extra * (size / (sh.fontSize || size));
       }
       out += `${num(tc)} Tc ${num(sh.tw)} Tw ${num(sh.tz)} Tz ${num(sh.ts)} Ts ${sh.tr} Tr\n`;
-      for (const seg of sh.font.encode(r.text)) {
-        if (seg.bytes) out += `${serialize(new PdfName(sh.fontRes))} ${num(size)} Tf ${hexOf(seg.bytes)} Tj\n`;
+      // bold letters of a face that is not bold: a stroke of the letters' colour around them, as the screen thickens them
+      const weight = (bold: boolean) => (sh.tr !== 0 ? "" : r.bold && !bold ? `${sameColor ? sh.fill.replay.replace(/(?<=^|\s)(rg|g|k|cs|scn|sc)(?=\s|$)/g, (o) => o.toUpperCase()) : ""} ${num(Math.abs(size) * Math.hypot(Tm0[2], Tm0[3]) * BOLD_STROKE)} w 2 Tr ` : "0 Tr ");
+      for (const seg of byScript(sh.font, r.text)) {
+        if (seg.bytes) out += `${weight(sh.font.bold)}${serialize(new PdfName(sh.fontRes))} ${num(size)} Tf ${hexOf(seg.bytes)} Tj\n`;
         else {
-          const fb = await se.fallbackName(owner);
-          const font = await se.fallbackFont();
-          if (!fb || !font) {
+          const parts = await se.standIn(seg.text, !!r.bold, sh.font);
+          if (!parts) {
             se.report.skipped.push(t("engine.pdf.edit.noFallbackFont", { text: seg.text }));
             continue;
           }
-          const drawable = await se.fallbackDrawable(seg.text);
-          if (!drawable) continue;
-          se.report.fallbackChars.push(...Array.from(drawable).filter((c) => c.trim()));
-          out += `/${fb} ${num(size)} Tf ${font.encodeText(drawable).toString()} Tj\n`;
+          for (const p of parts) {
+            if (!p.face.own) se.report.fallbackChars.push(...Array.from(p.text).filter((c) => c.trim()));
+            out += `${weight(p.face.bold)}/${se.faceName(owner, p.face)} ${num(size)} Tf ${showKerned(p.face.font, p.text).op}\n`;
+          }
         }
       }
     }
@@ -722,20 +806,18 @@ async function emitAdded(se: Session, n: SceneNode, owner: ResOwner, toPdfM: M):
     return `q ${mStr(m)} cm ${gs}${clipOp}${num(n.width)} 0 0 ${num(-n.height)} 0 ${num(n.height)} cm /${img.name} Do Q\n`;
   }
   if (n.type === "TEXT") {
-    const fb = await se.fallbackName(owner);
-    const font = await se.fallbackFont();
-    if (!fb || !font) return null;
-    // One fallback font (no bold/italic faces), so bold and italic are synthetic: bold strokes the glyph
-    // outlines in the text colour (Tr 2), italic slants the text matrix; underline is a filled bar.
+    if (!(await se.standIn(" ", false))) return null;
+    // The app's font in its regular and bold faces (without a bold one, bold strokes the glyph outlines in the text
+    // colour, Tr 2); italic slants the text matrix; underline is a filled bar.
     let s = `q ${mStr(m)} cm ${gs}BT\n`;
     // type on a path: each character with its own text matrix, turned with the path (core/pathText.ts)
     if (n.onPath) {
       for (const g of pathTextGlyphs(n)) {
-        const drawable = await se.fallbackDrawable(g.ch);
-        if (!drawable?.trim()) continue;
+        const p = (await se.standIn(g.ch, !!g.run.bold))?.[0];
+        if (!p?.text.trim()) continue;
         const c = Math.cos(g.angle), sn = Math.sin(g.angle);
         const rgb = parseCss(g.run.color) ?? [0, 0, 0];
-        s += `${num(c)} ${num(sn)} ${num(sn)} ${num(-c)} ${num(g.x)} ${num(g.y)} Tm ${rgbOp(rgb, "rg")} 0 Tr /${fb} ${num(g.run.fontSize)} Tf ${font.encodeText(drawable).toString()} Tj\n`;
+        s += `${num(c)} ${num(sn)} ${num(sn)} ${num(-c)} ${num(g.x)} ${num(g.y)} Tm ${rgbOp(rgb, "rg")} 0 Tr /${se.faceName(owner, p.face)} ${num(g.run.fontSize)} Tf ${p.face.font.encodeText(p.text).toString()} Tj\n`;
       }
       return s + "ET\nQ\n";
     }
@@ -747,8 +829,9 @@ async function emitAdded(se: Session, n: SceneNode, owner: ResOwner, toPdfM: M):
       const base = y + (h - size) / 2 + size * 0.8;
       let x = p.indent + (p.indentLeft ?? 0);
       for (const r of p.runs) {
-        const drawable = r.text ? await se.fallbackDrawable(r.text) : "";
-        if (!drawable) continue;
+        const p = r.text ? (await se.standIn(r.text, !!r.bold))?.[0] : undefined;
+        if (!p) continue;
+        const font = p.face.font, drawable = p.text;
         // a fully transparent run (OCR's searchable text layer over a scan) is written invisible (Tr 3): selectable and
         // searchable, never painted. It was written black — the hidden text showed over the page once saved (mobile
         // ux-audit #8); the PDF export already did this (io/pdfVector.ts textOps)
@@ -756,8 +839,8 @@ async function emitAdded(se: Session, n: SceneNode, owner: ResOwner, toPdfM: M):
         const rgb = parseCss(r.color) ?? [0, 0, 0];
         const w = font.widthOfTextAtSize(drawable, r.fontSize);
         s += `1 0 ${r.italic ? ITALIC_SLANT : 0} -1 ${num(x)} ${num(base)} Tm ${rgbOp(rgb, "rg")} `;
-        s += invisible ? "3 Tr " : r.bold ? `${rgbOp(rgb, "RG")} ${num(r.fontSize * BOLD_STROKE)} w 2 Tr ` : "0 Tr ";
-        s += `/${fb} ${num(r.fontSize)} Tf ${font.encodeText(drawable).toString()} Tj\n`;
+        s += invisible ? "3 Tr " : r.bold && !p.face.bold ? `${rgbOp(rgb, "RG")} ${num(r.fontSize * BOLD_STROKE)} w 2 Tr ` : "0 Tr ";
+        s += `/${se.faceName(owner, p.face)} ${num(r.fontSize)} Tf ${font.encodeText(drawable).toString()} Tj\n`;
         if (r.underline && !invisible) bars.push(`${rgbOp(rgb, "rg")} ${num(x)} ${num(base + r.fontSize * 0.1)} ${num(w)} ${num(Math.max(0.5, r.fontSize * 0.06))} re f\n`);
         x += w;
       }
@@ -940,7 +1023,7 @@ function outsideClips(model: PageModel, it: { unit: string; op: number; base: M 
 }
 
 async function writePictures(se: Session, model: PageModel, inp: PageEditInput, prefix: string, mirrored: (id: string, ref: AiPictureRef, cur: ImageNode | null) => boolean): Promise<{ appended: string; why: string | null; changed: boolean }> {
-  const { refs, view, write } = inp.pictures!;
+  const { refs, view, out, write } = inp.pictures!;
   const byId = new Map(inp.nodes.map((n) => [n.id, n]));
   const pn = inp.pdfNode;
   const k = pn ? model.width / (pn.width || model.width) : 1;
@@ -956,6 +1039,7 @@ async function writePictures(se: Session, model: PageModel, inp: PageEditInput, 
     if (it.kind !== "image" || it.name.startsWith("sh:") || it.hidden) continue;
     const op = model.analysis.units.get(it.unit)!.ops[it.op];
     if (view) {
+      if (typeof out === "object" && !out.includes(i)) continue;
       se.splice(it.unit, { s: op.s, e: op.e, text: " " });
       continue;
     }
@@ -1020,7 +1104,7 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
   reserveNumbers(doc.ctx, firstNew);
   // models first: they must see the untouched objects
   const models = new Map<number, PageModel>();
-  for (const inp of inputs) if (inp.elevated) models.set(inp.pageIndex, modelPage(doc, inp.pageIndex, { ...opts, splitFrames: inp.rules === undefined || inp.rules >= 3, picturesOut: !!(inp.pictures?.out || inp.pictures?.view) }));
+  for (const inp of inputs) if (inp.elevated) models.set(inp.pageIndex, modelPage(doc, inp.pageIndex, { ...opts, splitFrames: inp.rules === undefined || inp.rules >= 3, picturesOut: inp.pictures?.out ?? inp.pictures?.view }));
   // edits to mirror into Illustrator's private data (AI files); `aiWhy` = why they cannot be mirrored
   const ai = isIllustratorPdf(doc);
   const mirror: AiMirror = { texts: [], styles: [], pagePaths: new Map(), moves: [], lines: new Map(), pages: ai ? doc.pageRefs.map((_, i) => pageView(doc, i).view as [number, number, number, number]) : [] };
@@ -1203,7 +1287,7 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
       }
     }
     finishUnits(se, model, appended);
-    if (edited.length) verifyVectors(se, inp.pageIndex, { ...opts, picturesOut: !!inp.pictures?.out }, edited);
+    if (edited.length) verifyVectors(se, inp.pageIndex, { ...opts, picturesOut: inp.pictures?.out }, edited);
   }
 
   if ([...elsewhere.keys()].some((id) => !carried.has(id))) block("engine.ai.why.add");
@@ -1242,9 +1326,15 @@ export async function applyEdits(doc: SurgeonDoc, inputs: PageEditInput[], opts:
   }
   if (!se.dirty.length) return { bytes: doc.original, report: se.report };
 
-  // the fallback font's objects (font dictionary, CID font, descriptor, program, ToUnicode)
-  const fb = await se.fallbackFontIfLoaded();
-  if (fb) await fb.embed();
+  // the stand-in fonts' objects (font dictionary, CID font, descriptor, program, ToUnicode)
+  for (const f of await se.usedFaces()) {
+    await f.font.embed();
+    if (!f.bold) continue;
+    // a bold face says so (NanumSquareB does not by its name): opened again, its text is still marked bold
+    const cid = dictOf(look(doc.ctx, (look(doc.ctx, dictOf(doc.ctx.lookup(f.font.ref))?.get(PDFName.of("DescendantFonts"))) as PDFArray | undefined)?.get(0)));
+    const desc = dictOf(look(doc.ctx, cid?.get(PDFName.of("FontDescriptor"))));
+    desc?.set(PDFName.of("FontWeight"), PDFNumber.of(700));
+  }
   for (const [ref] of doc.ctx.enumerateIndirectObjects()) if (ref.objectNumber >= firstNew) se.mark(ref);
   se.report.changed = true;
   se.report.fallbackChars = [...new Set(se.report.fallbackChars)];
@@ -1359,8 +1449,11 @@ function mirrorPicture(mirror: AiMirror, model: PageModel, ref: AiPictureRef, cu
       return px([p[0], p[1]]);
     });
   const was = corners(t0, +w, +h, (p) => p);
-  if (!b || ![...was.flat()].every(Number.isFinite)) return false;
-  const move = { kind: "picture" as const, pageIndex: model.pageIndex, points: was.map((p) => apply(b, p[0], p[1])), cropped: !!crop };
+  // (read without its empty margins: Illustrator's data has the whole picture)
+  const [fw, fh, fx, fy, fr, fs, fsy] = (ref.whole ?? "").split("|").map(Number);
+  const full = ref.whole ? corners({ x: fx, y: fy, rotation: fr, scale: fs, scaleY: fsy }, fw, fh, (p) => p) : was;
+  if (!b || ![...was.flat(), ...full.flat()].every(Number.isFinite)) return false;
+  const move = { kind: "picture" as const, pageIndex: model.pageIndex, points: full.map((p) => apply(b, p[0], p[1])), cropped: !!crop };
   if (!cur) {
     mirror.moves!.push({ ...move, toPage: model.pageIndex, d: null });
     return true;

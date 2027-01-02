@@ -72,9 +72,10 @@ interface Private {
 }
 
 const latin1 = (b: Uint8Array) => {
-  let s = "";
-  for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
-  return s;
+  // (apply on small pieces: spreading the bytes into arguments took ten times as long on a 200 MB document)
+  const parts: string[] = [];
+  for (let i = 0; i < b.length; i += 8192) parts.push(String.fromCharCode.apply(null, b.subarray(i, i + 8192) as unknown as number[]));
+  return parts.join("");
 };
 const bytesOf = (s: string) => {
   const b = new Uint8Array(s.length);

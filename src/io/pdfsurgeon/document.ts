@@ -216,6 +216,12 @@ export function hasIllustratorData(doc: SurgeonDoc, i: number): boolean {
   return !!pi?.get(PDFName.of("Illustrator"));
 }
 
+/** Our own /PieceInfo entry on pages whose Illustrator data a save had to drop (ai.ts): still artwork, not a text document. */
+export const ARTWORK_KEY = "Omniweave";
+export function hasArtworkMark(doc: SurgeonDoc): boolean {
+  return doc.pageRefs.some((_, i) => !!dictOf(dget(doc.ctx, pageDict(doc, i), "PieceInfo"))?.get(PDFName.of(ARTWORK_KEY)));
+}
+
 /** Names of Optional Content Groups the default configuration turns off. */
 export function hiddenOcgs(doc: SurgeonDoc): Set<string> {
   const out = new Set<string>();

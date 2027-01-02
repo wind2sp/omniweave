@@ -82,7 +82,7 @@ import { drawOutside, dropOnBoard } from "./pasteboard";
 import { isTypePath, typeOnPath } from "./designPathText";
 import { isPathTool, nudgeAnchors, pathHitAt, selectedAnchors, setInsideTest, shownPaths, useAnchors } from "./pathTools";
 import {
-  CURSORS, cancelDrawing, drawingHooks, drawPathEdit, drawPathHover, drawPathTool, effectiveTool, finishDrawing, hoverPath, isDrawing, mods, pathCursor, pathDown, pathMove, pathUp, type PathDrag, type PathEnv,
+  CURSORS, cancelDrawing, drawingHooks, drawPathEdit, drawPathHover, drawPathSelected, drawPathTool, effectiveTool, finishDrawing, hoverPath, isDrawing, mods, pathCursor, pathDown, pathMove, pathUp, type PathDrag, type PathEnv,
 } from "./pathCanvas";
 import type { SelOp } from "../core/image/pixelSelection";
 import { PdfFormLayer } from "./pdf/PdfFormLayer"; // PDF form fields
@@ -559,6 +559,11 @@ export function CanvasView() {
       if (pathMode && n.type === "VECTOR") {
         drawPathEdit(o, n, penv());
         continue;
+      }
+      // design mode: a selected path shows its own shape (Illustrator); the box is the transform box around them all
+      if (n.type === "VECTOR" && n.contours.length && currentEditMode() === "DESIGN") {
+        drawPathSelected(o, n, penv());
+        if (s.selection.length > 1 || s.tool !== "select") continue;
       }
       o.lineWidth = crisp.snapUi ? hair() : 1.25;
       const pts = cornersOf(n).map((p) => pxPt(pageToScreen(p)));

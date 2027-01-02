@@ -6,14 +6,17 @@
 import { cmykTilesOf, type CmykKeyPage } from "../image/cmykComposite";
 import { importPsdPage } from "../../io/formats/psd";
 import { aiPictures, type AiPagePictures } from "../../io/pdfsurgeon/aiPictures";
+import { openSurgeonDoc } from "../../io/pdfsurgeon/document";
+import { pdfPictures, type PdfPicture } from "../../io/pdfsurgeon/pdfPictures";
 import { scorePsd, type PsdScore } from "./psdScore";
 
-export type FidelityRequest = { kind?: "score"; bytes: Uint8Array } | { kind: "cmyk"; bytes: Uint8Array; page: CmykKeyPage | null } | { kind: "aiPictures"; bytes: Uint8Array };
+export type FidelityRequest = { kind?: "score"; bytes: Uint8Array } | { kind: "cmyk"; bytes: Uint8Array; page: CmykKeyPage | null } | { kind: "aiPictures"; bytes: Uint8Array } | { kind: "pdfPictures"; bytes: Uint8Array; pages: number[]; prefix: string };
 export type FidelityReply =
   | { kind: "progress"; done: number; total: number; partial: PsdScore }
   | { kind: "done"; run: Awaited<ReturnType<typeof scorePsd>> }
   | { kind: "cmyk"; tiles: [string, Uint8Array][] | null }
   | { kind: "aiPictures"; pages: [number, AiPagePictures][] }
+  | { kind: "pdfPictures"; pages: [number, PdfPicture[]][] }
   | { kind: "error"; message: string };
 
 interface WorkerScope {
@@ -32,6 +35,12 @@ scope.onmessage = async (e) => {
       const s = cmykTilesOf(m.bytes, page);
       const tiles = s ? [...s] : null;
       scope.postMessage({ kind: "cmyk", tiles }, tiles ? tiles.map(([, d]) => d.buffer as ArrayBuffer) : []);
+      return;
+    }
+    if (m.kind === "pdfPictures") {
+      const doc = await openSurgeonDoc(m.bytes);
+      const pages = m.pages.map((i): [number, PdfPicture[]] => [i, pdfPictures(doc, i, { prefix: m.prefix, vectors: "auto" })]);
+      scope.postMessage({ kind: "pdfPictures", pages }, pages.flatMap(([, p]) => p.flatMap((x) => [x.bytes.buffer as ArrayBuffer, ...(x.alpha && x.alpha.byteLength === x.alpha.buffer.byteLength ? [x.alpha.buffer as ArrayBuffer] : [])])));
       return;
     }
     if (m.kind === "aiPictures") {

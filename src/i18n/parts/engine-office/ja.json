@@ -130,5 +130,6 @@
   "engine.doc.look.pageBorder": "ページ罫線",
   "engine.doc.look.sectionMid": "段落の途中のセクション区切り",
   "engine.odp.skipped": "読み込めないオブジェクト {n} 個（グラフ・OLE など）",
+  "doc.confirm.overwrites": "保存すると元のファイルを上書きします: {name}\n元のファイルを残すには、キャンセルして［名前を付けて保存］で .omw に保存してください。",
   "doc.confirm.saveInstead": "{from} は元の形式で保存できません（Omniweave はこの形式を書き出せません）。\n同じ内容を {to} として保存しますか?\n\n作業ファイル（.omw）で保存するには［名前を付けて保存］を使ってください。"
 }

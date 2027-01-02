@@ -130,5 +130,6 @@
   "engine.doc.look.pageBorder": "页面边框",
   "engine.doc.look.sectionMid": "段落中间的分节符",
   "engine.odp.skipped": "{n} 个对象未读取（图表、OLE 等）",
+  "doc.confirm.overwrites": "保存会覆盖原文件：{name}\n要保留原文件，请取消，然后用［另存为］保存为 .omw 文件。",
   "doc.confirm.saveInstead": "{from} 无法以原格式保存（Omniweave 无法写入此格式）。\n要将相同内容保存为 {to} 吗?\n\n要保存为工作文件(.omw)，请使用［另存为］。"
 }

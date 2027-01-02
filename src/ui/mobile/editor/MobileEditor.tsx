@@ -45,6 +45,7 @@ import {
   type EditKind,
   type XformStart,
 } from "./ops";
+import { blit, boardPic, boardStale, outDone, outPic, paintBoard, paintOutside, picOf, type Pic } from "./boards";
 import { isEdited, openForEdit, produce, saveTargets, type EditSession, type SaveKind, type SaveTarget } from "./session";
 import { SheetEdit } from "./SheetEdit";
 import { fieldText, getOffsets, setOffsets } from "./fieldOffsets";
@@ -619,6 +620,64 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
     }
   }, [kind]);
 
+  // the document's other artboards around this one, as on the PC (ui/artboards.ts; boards.ts here)
+  const [pc, setPc] = useState<{ a: typeof import("../../artboards"); p: typeof import("../../pasteboard"); m: typeof import("../../editModes"); w: typeof import("../../../render/weave"); master: typeof import("../../../core/headerFooter").renderMasterOf } | null>(null);
+  useEffect(() => {
+    void Promise.all([import("../../artboards"), import("../../pasteboard"), import("../../editModes"), import("../../../render/weave"), import("../../../core/headerFooter")]).then(([a, p, m, w, h]) => setPc({ a, p, m, w, master: h.renderMasterOf }));
+  }, []);
+  const boards = useMemo(() => {
+    if (!pc || kind === "doc" || kind === "slide" || kind === "cad" || !pc.a.isBoard(page) || !pc.a.boardsShown(doc, pc.m.editModeOf(S().mode, page))) return [];
+    const all = pc.a.boardsOf(doc);
+    const me = all.find((b) => b.page.id === page.id);
+    return me && all.length > 1 ? all.map((b) => ({ page: b.page, dx: b.x - me.x, dy: b.y - me.y })) : [];
+  }, [pc, doc, page, kind]);
+
+  // an object held by the finger: the page without it and the object, each painted once and then only moved
+  const lift = useRef<{ base: HTMLCanvasElement; obj: Pic; pivot: Vec2; dx: number; dy: number; s: number; deg: number; done?: boolean } | null>(null);
+  const liftUp = (xf: XformStart) => {
+    lift.current = null;
+    const b = bitmap.current;
+    if (!pc || !b || kind === "psd" || b.page !== page) return;
+    const held = page.nodes.filter((n) => xf.start.has(n.id));
+    // (blended with what is below it, or cut by a mask: drawn in place, as before)
+    if (held.some((n) => n.type === "PDF" || (n.blendMode && n.blendMode !== "NORMAL") || n.groupId)) return;
+    const obj = picOf(pc.w, doc, page, held, b.scale);
+    if (!obj) return;
+    const c = document.createElement("canvas");
+    (c.width = b.c.width), (c.height = b.c.height);
+    const g = c.getContext("2d");
+    if (!g) return;
+    pc.w.paintPage(g, doc, { ...page, nodes: page.nodes.filter((n) => !xf.start.has(n.id)) }, pc.master(doc, page), b.scale);
+    lift.current = { base: c, obj, pivot: xf.pivot, dx: 0, dy: 0, s: 1, deg: 0 };
+  };
+  const xform = (xf: XformStart, dx: number, dy: number, s = 1, deg = 0) => {
+    if (lift.current) Object.assign(lift.current, { dx, dy, s, deg });
+    updateXform(xf, dx, dy, s, deg);
+  };
+  /** let go: over another artboard the object is that one's from now on (one undo takes it all back) */
+  const drop = () => {
+    if (lift.current) lift.current.done = true;
+    const from = page.id;
+    if (boards.length && pc?.p.dropOnBoard(S().selection)) {
+      const to = boards.find((b) => b.page.id === S().pageId);
+      if (to && to.page.id !== from) keepPlace(to);
+    }
+    endXform(tr("mobile.ed.h.transform"));
+  };
+  /** another artboard becomes the current one with nothing moving on the screen */
+  const stay = useRef<string | null>(null);
+  const keepPlace = (b: { page: Page; dx: number; dy: number }) => {
+    const v = viewRef.current, k0 = base * v.z;
+    stay.current = b.page.id;
+    setView({ z: k0 / (Math.min(size.w / b.page.width, size.h / b.page.height) * 0.94), x: v.x + b.dx * k0, y: v.y + b.dy * k0 });
+  };
+  const fitAll = () => {
+    const x0 = Math.min(...boards.map((b) => b.dx)), y0 = Math.min(...boards.map((b) => b.dy));
+    const w = Math.max(...boards.map((b) => b.dx + b.page.width)) - x0, h = Math.max(...boards.map((b) => b.dy + b.page.height)) - y0;
+    const all = Math.min(size.w / w, (size.h - 40) / h) * 0.94;
+    setView({ z: all / base, x: (size.w - w * all) / 2 - x0 * all, y: (size.h - h * all) / 2 + 8 - y0 * all });
+  };
+
   // the page fits the screen when it is opened (and when the page changes)
   const base = Math.min(size.w / page.width, size.h / page.height) * 0.94;
   const fit = useCallback(() => {
@@ -628,9 +687,17 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
   // a new page fits; a turned phone or a keyboard that changed the stage fits again unless the person zoomed in
   const fitFor = useRef<string | null>(null);
   useEffect(() => {
-    if (viewRef.current.z === 1 || fitFor.current !== page.id) fit();
+    if (stay.current === page.id) stay.current = null;
+    else if (viewRef.current.z === 1 || fitFor.current !== page.id) fit();
     fitFor.current = page.id;
   }, [page.id, fit]);
+  // a file with several artboards opens showing them all
+  const showedAll = useRef(false);
+  useEffect(() => {
+    if (showedAll.current || !boards.length || size.w < 2) return;
+    showedAll.current = true;
+    fitAll();
+  }, [boards.length, size.w]);
 
   useEffect(() => {
     const el = host.current;
@@ -658,6 +725,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
     const stale = !b || b.doc !== doc || b.page !== page;
     const zoomed = b && (want > b.scale * 1.4 || want < b.scale / 2);
     if (!stale && !zoomed) return;
+    if (lift.current && !lift.current.done) return; // (held by the finger: the two pictures of it are moved)
     let cancelled = false;
     let again = 0;
     const draw = async () => {
@@ -674,6 +742,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
         if (!cancelled && again++ < 6) window.setTimeout(() => !cancelled && void draw(), 120);
       });
       if (cancelled) return;
+      lift.current = null;
       bitmap.current = { c, scale, doc, page };
       // not edited yet: this is the page as it was opened (kept at the sharpest scale drawn)
       if (!S().past.length && (originals.get(page.id)?.width ?? 0) < c.width) originals.set(page.id, c);
@@ -685,6 +754,34 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
       window.clearTimeout(timer);
     };
   }, [doc, page, k]);
+
+  // the other artboards and what reaches outside one: painted one at a time, those on the screen
+  useEffect(() => {
+    if (!pc || !boards.length || (lift.current && !lift.current.done)) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    let stop = false, timer = 0, again = 0;
+    const next = () => {
+      if (stop) return;
+      const v = viewRef.current;
+      const on = (b: (typeof boards)[number]) => v.x + b.dx * k < size.w && v.y + b.dy * k < size.h && v.x + (b.dx + b.page.width) * k > 0 && v.y + (b.dy + b.page.height) * k > 0;
+      const b = boards.find((x) => on(x) && ((x.page.id !== page.id && boardStale(x.page, k * dpr)) || !outDone(x.page)));
+      if (!b) return;
+      const todo = b;
+      if (todo.page.id !== page.id && boardStale(todo.page, k * dpr))
+        paintBoard(pc.w, pc.master, doc, todo.page, k * dpr, () => {
+          // (a picture or the PDF page behind it came in later)
+          if (!stop && again++ < 12) window.setTimeout(() => !stop && (paintBoard(pc.w, pc.master, doc, todo.page, k * dpr, () => {}), setPainted((n) => n + 1)), 150);
+        });
+      paintOutside(pc.w, doc, todo.page, k * dpr);
+      setPainted((n) => n + 1);
+      timer = window.setTimeout(next, 30);
+    };
+    timer = window.setTimeout(next, 60);
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [pc, boards, doc, page, k, view.x, view.y, size]);
 
   useEffect(() => {
     const c = cv.current;
@@ -698,13 +795,46 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
     ctx.fillRect(0, 0, size.w, size.h);
     ctx.fillStyle = "rgba(0,0,0,0.18)";
     ctx.fillRect(view.x + 2, view.y + 3, page.width * k, page.height * k);
+    for (const o of boards) {
+      if (o.page.id === page.id) continue;
+      const x = view.x + o.dx * k, y = view.y + o.dy * k;
+      ctx.fillStyle = o.page.background || "#ffffff";
+      ctx.fillRect(x, y, o.page.width * k, o.page.height * k);
+      const pic = boardPic(o.page);
+      if (pic) blit(ctx, o.page, pic, x, y, k, false);
+    }
     const b = bitmap.current;
+    const up = original ? null : lift.current;
     const before = original ? originals.get(page.id) : undefined;
     if (before) ctx.drawImage(before, view.x, view.y, page.width * k, page.height * k);
+    else if (up) ctx.drawImage(up.base, view.x, view.y, page.width * k, page.height * k);
     else if (b && b.page === page) ctx.drawImage(b.c, view.x, view.y, page.width * k, page.height * k);
     else {
       ctx.fillStyle = page.background || "#ffffff";
       ctx.fillRect(view.x, view.y, page.width * k, page.height * k);
+    }
+    // what lies beside the artboards, their edges and names
+    if (boards.length) {
+      ctx.font = "11px Pretendard, sans-serif";
+      ctx.textBaseline = "bottom";
+      boards.forEach((o, i) => {
+        const x = view.x + o.dx * k, y = view.y + o.dy * k, here = o.page.id === page.id;
+        const out = here && up ? undefined : outPic(o.page);
+        if (out) blit(ctx, o.page, out, x, y, k, size);
+        ctx.strokeStyle = here ? "#000000" : "rgba(0,0,0,.45)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - 0.5, y - 0.5, o.page.width * k + 1, o.page.height * k + 1);
+        ctx.fillStyle = here ? "rgba(0,0,0,.9)" : "rgba(0,0,0,.6)";
+        ctx.fillText(`${String(i + 1).padStart(2, "0")} - ${o.page.name}`, x, y - 4);
+      });
+    }
+    if (up) {
+      ctx.save();
+      ctx.translate(view.x + (up.pivot[0] + up.dx) * k, view.y + (up.pivot[1] + up.dy) * k);
+      ctx.rotate((up.deg * Math.PI) / 180);
+      ctx.scale(up.s * k, up.s * k);
+      ctx.drawImage(up.obj.c, up.obj.x - up.pivot[0], up.obj.y - up.pivot[1], up.obj.w, up.obj.h);
+      ctx.restore();
     }
     // a brush stroke being painted
     const d = drag.current;
@@ -722,7 +852,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
       ctx.drawImage(d.stroke.full as CanvasImageSource, -d.stroke.ox, -d.stroke.oy);
       ctx.restore();
     }
-  }, [size, view, painted, page, k, overlay, original]);
+  }, [size, view, painted, page, k, overlay, original, boards]);
 
   // ── selection box ──
   const selNodes = page.nodes.filter((n) => selection.includes(n.id));
@@ -752,6 +882,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
     const d = drag.current;
     if (!d) return;
     if (d.kind === "move" || d.kind === "scale" || d.kind === "rotate") S().cancelGesture();
+    lift.current = null;
     drag.current = null;
     window.clearTimeout(longTimer.current);
     setOverlay((n) => n + 1);
@@ -776,7 +907,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
       cancelOne();
       if (tool === "select" && startedOnSel && movable) {
         const xf = beginXform(selection);
-        if (xf) return void (drag.current = { kind: "two-obj", xf, d0: dist(a, b), a0: angle(a, b), mid0: midOf(a, b), k });
+        if (xf) return void (liftUp(xf), drag.current = { kind: "two-obj", xf, d0: dist(a, b), a0: angle(a, b), mid0: midOf(a, b), k });
       }
       interacting.current = true;
       drag.current = { kind: "two-view", d0: dist(a, b), mid0: midOf(a, b), view: viewRef.current };
@@ -788,11 +919,11 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
     if (handles && tool === "select") {
       if (dist(sp, handles.scale) <= TOUCH) {
         const xf = beginXform(selection);
-        if (xf) return void (drag.current = { kind: "scale", xf, d0: dist(toScreen(xf.pivot), sp) || 1 });
+        if (xf) return void (liftUp(xf), drag.current = { kind: "scale", xf, d0: dist(toScreen(xf.pivot), sp) || 1 });
       }
       if (dist(sp, handles.rotate) <= TOUCH) {
         const xf = beginXform(selection);
-        if (xf) return void (drag.current = { kind: "rotate", xf, a0: angle(toScreen(xf.pivot), sp) });
+        if (xf) return void (liftUp(xf), drag.current = { kind: "rotate", xf, a0: angle(toScreen(xf.pivot), sp) });
       }
     }
     switch (tool) {
@@ -850,13 +981,13 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
       const [a, b] = pts();
       const m = midOf(a, b);
       if (d.kind === "two-view") {
-        const z = Math.max(0.25, Math.min(16, (d.view.z * dist(a, b)) / d.d0));
+        const z = Math.max(boards.length ? 0.03 : 0.25, Math.min(16, (d.view.z * dist(a, b)) / d.d0));
         const pk = base * d.view.z;
         const pp: Vec2 = [(d.mid0[0] - d.view.x) / pk, (d.mid0[1] - d.view.y) / pk];
         setView({ z, x: m[0] - pp[0] * base * z, y: m[1] - pp[1] * base * z });
       } else {
         const s = dist(a, b) / d.d0;
-        updateXform(d.xf, (m[0] - d.mid0[0]) / d.k, (m[1] - d.mid0[1]) / d.k, s, angle(a, b) - d.a0);
+        xform(d.xf, (m[0] - d.mid0[0]) / d.k, (m[1] - d.mid0[1]) / d.k, s, angle(a, b) - d.a0);
       }
       return;
     }
@@ -873,6 +1004,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
         if (onSel && movable) {
           const xf = beginXform(selection);
           if (xf) {
+            liftUp(xf);
             drag.current = { kind: "move", xf, start: d.start };
             interacting.current = true;
             return;
@@ -886,17 +1018,17 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
         setView({ ...d.view, x: d.view.x + sp[0] - d.screen[0], y: d.view.y + sp[1] - d.screen[1] });
         return;
       case "move":
-        updateXform(d.xf, p[0] - d.start[0], p[1] - d.start[1]);
+        xform(d.xf, p[0] - d.start[0], p[1] - d.start[1]);
         return;
       case "scale":
-        updateXform(d.xf, 0, 0, Math.max(0.05, dist(toScreen(d.xf.pivot), sp) / d.d0));
+        xform(d.xf, 0, 0, Math.max(0.05, dist(toScreen(d.xf.pivot), sp) / d.d0));
         return;
       case "rotate": {
         let deg = angle(toScreen(d.xf.pivot), sp) - d.a0;
         // snaps to 15° steps near them
         const snap = Math.round(deg / 15) * 15;
         if (Math.abs(deg - snap) < 3) deg = snap;
-        updateXform(d.xf, 0, 0, 1, deg);
+        xform(d.xf, 0, 0, 1, deg);
         return;
       }
       case "pen":
@@ -921,7 +1053,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
     if (!d) return;
     if (d.kind === "two-view" || d.kind === "two-obj") {
       if (pointers.current.size > 0) return; // until the last finger lifts
-      if (d.kind === "two-obj") endXform(tr("mobile.ed.h.transform"));
+      if (d.kind === "two-obj") drop();
       drag.current = null;
       interacting.current = false;
       setView((v) => ({ ...v }));
@@ -942,6 +1074,16 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
           else if (h.type === "TABLE" && (kind === "doc" || isFlowNode(h) || selection.includes(h.id))) (select([h.id]), onTable(h.id, d.start));
           else select([h.id]);
         } else {
+          // another artboard: it becomes the current one where it is, with the object under the finger picked
+          const at = boards.find((b) => b.page.id !== page.id && d.start[0] >= b.dx && d.start[1] >= b.dy && d.start[0] <= b.dx + b.page.width && d.start[1] <= b.dy + b.page.height);
+          const inHere = d.start[0] >= 0 && d.start[1] >= 0 && d.start[0] <= page.width && d.start[1] <= page.height;
+          if (at && !inHere) {
+            const n = pickAt(at.page, [d.start[0] - at.dx, d.start[1] - at.dy], 10 / k);
+            keepPlace(at);
+            S().set({ pageId: at.page.id, selection: n ? [n.id] : [] });
+            lastTap.current = null;
+            break;
+          }
           if (selection.length) select([]);
           else if (lastTap.current && now - lastTap.current.t < 320 && dist(lastTap.current.p, d.screen) < 30) {
             const z = viewRef.current.z > 1.2 ? 1 : 2.5;
@@ -964,7 +1106,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
       case "move":
       case "scale":
       case "rotate":
-        endXform(tr("mobile.ed.h.transform"));
+        drop();
         break;
       case "pen":
         addPenPath(d.pts, st);
@@ -1056,7 +1198,7 @@ function Stage({ page, kind, tool, color, width, brushSize, onText, onLongPress,
           </>
         )}
       </svg>
-      <button className="m-ed-fit" onClick={fit} onPointerDown={(e) => e.stopPropagation()} aria-label={tr("mobile.ed.fit")}>
+      <button className="m-ed-fit" onClick={() => (boards.length && Math.abs(view.z - 1) < 0.01 ? fitAll() : fit())} onPointerDown={(e) => e.stopPropagation()} aria-label={tr("mobile.ed.fit")}>
         {Math.round(view.z * 100)}%
       </button>
     </div>

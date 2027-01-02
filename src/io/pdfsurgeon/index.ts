@@ -21,6 +21,7 @@ export { aiNoPdfContentMsg, aiSaveNote, aiXmpThumbnail, isAiWithoutPdfContent, i
 export { isSurgeonId, modelPage, pictureId, textId, vectorId, type ElevateOptions, type PageModel } from "./elevate";
 export { pictureSig } from "./write";
 export type { AiPagePictures } from "./aiPictures";
+export { pdfPictures, type PdfPicture } from "./pdfPictures";
 export type { PageEditInput, SaveOptions, SaveReport } from "./write";
 export { addAnnots, annotRect, type AnnotReport, type PdfAnnot, type PdfAnnotKind } from "./annots";
 export { fillForm, formFields, type FillReport, type FormField, type FormFieldKind, type FormValue, type FormWidget } from "./forms";
@@ -38,6 +39,13 @@ export const canSaveRules = (v: number) => v === 2 || v === ENGINE_VERSION;
 export const SURGEON_MARK = { x: ENGINE_VERSION, y: 0, w: 0, h: 0, color: "transparent" } as const;
 /** The marker of a page whose pictures are objects too (aiPictures.ts): the background is drawn without the PDF's. */
 export const PICTURES_MARK = { ...SURGEON_MARK, y: 1 } as const;
+/** … and of a page where only some are (pdfPictures.ts): their item numbers. */
+export const somePicturesMark = (items: readonly number[]) => ({ ...SURGEON_MARK, y: 2, items: [...items] });
+/** Which pictures of an elevated page are objects. */
+export const picturesOutOf = (covers: readonly { x: number; y: number; w: number; h: number; color: string; items?: number[] }[]): boolean | number[] => {
+  const m = covers.find(isSurgeonMark);
+  return m?.y === 2 ? (m.items ?? []) : m?.y === PICTURES_MARK.y;
+};
 export const isSurgeonMark = (c: { x: number; y: number; w: number; h: number; color: string }) => c.w === 0 && c.h === 0 && c.color === SURGEON_MARK.color;
 
 /** A private copy of the document for one save (saving mutates pdf-lib's object graph). */
@@ -53,6 +61,8 @@ export interface ElevatedPage {
   notes: string[];
   /** shapes that stay in the page background: gradient fills (shadings) and paths kept under them */
   keptShapes: number;
+  /** node id → its place in the page's drawing order (PageAnalysis.items) */
+  order: Map<string, number>;
 }
 
 /** Editable nodes for one page, bottom → top in drawing order. */
@@ -69,7 +79,7 @@ export function elevatePage(doc: SurgeonDoc, pageIndex: number, opts: ElevateOpt
   const elevated = new Set<object>(m.vectors.flatMap((v) => (v.shade ? [v.path, v.shade] : [v.path])));
   const vectorsWanted = opts.vectors === true || (opts.vectors !== false && (hasIllustratorData(doc, pageIndex) || illustratorMarked(doc)));
   const keptShapes = !vectorsWanted ? 0 : m.analysis.items.filter((x) => !x.hidden && ((x.kind === "image" && x.name.startsWith("sh:") && !elevated.has(x)) || (x.kind === "path" && !x.clip && x.paintOp !== "n" && !elevated.has(x)))).length;
-  return { nodes: tagged.map(([, n]) => n), textCount: m.lines.length, vectorCount: m.vectors.length, notes: m.notes, keptShapes };
+  return { nodes: tagged.map(([, n]) => n), textCount: m.lines.length, vectorCount: m.vectors.length, notes: m.notes, keptShapes, order: new Map(tagged.map(([k, n]) => [n.id, k])) };
 }
 
 /**
@@ -91,8 +101,8 @@ export async function saveSurgical(doc: SurgeonDoc, inputs: PageEditInput[], opt
  * The page with every elevated operation removed — the background the editor shows under the
  * elevated nodes (no cover rectangles, so nothing shows through or looks patched).
  */
-export async function strippedForView(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptions & { pictures?: boolean }): Promise<Uint8Array> {
-  const { bytes, report } = await applyEdits(await forkDoc(doc), [{ pageIndex, nodes: [], elevated: true, ...(opts.pictures ? { pictures: { refs: {}, view: true } } : {}) }], { ...opts, fallbackFont: undefined, forView: true });
+export async function strippedForView(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptions & { pictures?: boolean | readonly number[] }): Promise<Uint8Array> {
+  const { bytes, report } = await applyEdits(await forkDoc(doc), [{ pageIndex, nodes: [], elevated: true, ...(opts.pictures ? { pictures: { refs: {}, view: true, out: opts.pictures } } : {}) }], { ...opts, fallbackFont: undefined, forView: true });
   return report.changed ? bytes : doc.plain;
 }
 

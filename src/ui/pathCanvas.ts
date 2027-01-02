@@ -666,6 +666,23 @@ export function drawPathEdit(o: CanvasRenderingContext2D, n: VectorNode, env: Pa
   o.restore();
 }
 
+/**
+ * A path selected with the selection tool, as Illustrator shows it: its own outline and its anchor points as small filled
+ * squares — letters made into outlines show their shapes, not a box each. Points close together
+ * (a small view of a page of letters) are left out: the outline stays readable.
+ */
+export function drawPathSelected(o: CanvasRenderingContext2D, n: VectorNode, env: PathEnv) {
+  drawPathHover(o, n, env);
+  const pts = n.contours.flatMap((c) => c.nodes.map((a) => env.toScreen(applyTransform(n.transform, a.anchor))));
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  if (len / pts.length < 14) return;
+  o.save();
+  o.fillStyle = ACCENT;
+  for (const [x, y] of pts) o.fillRect(Math.round((x - 1.5) * env.dpr) / env.dpr, Math.round((y - 1.5) * env.dpr) / env.dpr, 3, 3);
+  o.restore();
+}
+
 /** Outline of a path under the pointer that is not selected (Illustrator's highlight). */
 export function drawPathHover(o: CanvasRenderingContext2D, n: VectorNode, env: PathEnv) {
   o.save();

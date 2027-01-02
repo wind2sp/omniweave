@@ -51,8 +51,8 @@ import { packOmw, unpackOmw } from "../io/omw";
 import { embeddedFamiliesIn, embeddedFont } from "../io/pdfsurgeon/pdfFonts";
 import { reflowPages } from "../core/flow";
 import { FILTERS, handleWritable, isTauri, openFiles, saveFile, type FileHandle, type OpenedFile } from "../io/platform";
-import { aiPicturesOf, elevatePdfText, pdfPageWithoutText, surgeonPrefix } from "../io/pdf";
-import { isSurgeonMark, pictureId, pictureSig, type AiPagePictures } from "../io/pdfsurgeon";
+import { aiPicturesOf, pdfPicturesOf, elevatePdfText, pdfPageWithoutText, surgeonPrefix } from "../io/pdf";
+import { isSurgeonMark, pictureId, pictureSig, type AiPagePictures, type PdfPicture } from "../io/pdfsurgeon";
 import { t } from "../i18n";
 import { exportNotes } from "./exportNotes";
 import { isCancelled, isTimedOut, nextPaint, withProgress, type ProgressControl } from "./progress";
@@ -977,6 +977,7 @@ export async function exportAs(kind: ExportKind, forceProtect = false, opts: { t
   const pdfWarnings: string[] = [];
   let adjNote: string | null = null;
   let saved = false;
+  const over = opts.to?.split(/[\\/]/).pop() ?? opts.handle?.name;
   const s = S();
   const page = kind === "same" ? sourcePageNow() : currentPage();
   if (!page) return;
@@ -1008,7 +1009,8 @@ export async function exportAs(kind: ExportKind, forceProtect = false, opts: { t
       // Word / 한글: a WebP the person put in is saved as a PNG (lossless); the file's own WebP stay (io/webpPolicy.ts)
       const d = def.id === "docx" || def.id === "hwpx" || (def.id === "same" && (def.ext === "docx" || def.ext === "hwpx")) ? await webpToPng(b.doc, webpBytesToPng) : b.doc;
       return def.run(d, d.pages.find((p) => p.id === b.pages[0].id) ?? b.pages[0], {
-        confirm: ask,
+        // (저장 into the opened file: what the format loses is asked with the file it is written over named)
+        confirm: (m) => ask(over ? `${t("doc.confirm.overwrites", { name: over })}\n\n${m}` : m),
         rasterize: rasterizeNode,
         png: (d, p) => exportPng(d, p, 2),
         pdf: (d, ps) => exportPdf(d, ps, { onWarning: (m) => pdfWarnings.push(m) }),
@@ -1264,6 +1266,26 @@ function placeAiPictures(nodes: SceneNode[], pics: AiPagePictures, hash: string,
   return { assets, refs };
 }
 
+/** The same for pictures read from the PDF part alone (pdfsurgeon/pdfPictures.ts): each at its place in the drawing order. */
+function placePdfPictures(nodes: SceneNode[], pics: PdfPicture[], order: Map<string, number>, hash: string, pageIndex: number) {
+  const assets: Record<string, AssetRef> = {};
+  const refs: Record<string, { sig: string; pdf: boolean; whole?: string }> = {};
+  for (const p of pics) {
+    const name = t("engine.default.image");
+    const asset = makeAsset(p.bytes, p.mime, `${name}.${p.mime === "image/png" ? "png" : "jpg"}`);
+    assets[asset.id] = asset;
+    const n = newImage(asset.id, p.w, p.h, p.name ? `${p.name} · ${name}` : name);
+    n.id = pictureId(surgeonPrefix(hash), pageIndex, p.item, 0);
+    n.transform = p.transform;
+    if (p.crop) n.crop = { x: p.crop.x0, y: p.crop.y0, w: p.crop.x1 - p.crop.x0, h: p.crop.y1 - p.crop.y0 };
+    refs[n.id] = { sig: pictureSig(n), pdf: true, ...(p.whole ? { whole: p.whole } : {}) };
+    const at = nodes.findIndex((x) => (order.get(x.id) ?? -1) > p.item);
+    nodes.splice(at < 0 ? nodes.length : at, 0, n);
+    order.set(n.id, p.item);
+  }
+  return { assets, refs };
+}
+
 /**
  * Work files saved before 0.3.1 name the embedded fonts of their .ai / PDF without bringing them along: taken out of the
  * original kept in the file again (reading its pages registers them).
@@ -1284,6 +1306,7 @@ export async function elevateAiOnOpen(pages: readonly Page[]): Promise<number> {
   let made = 0;
   // pictures Illustrator shows that the PDF part of the file lacks or has elsewhere
   const pictures = new Map<string, Promise<Map<number, AiPagePictures>>>();
+  const fromPdfs = new Map<string, Promise<Map<number, PdfPicture[]>>>();
   for (const p of pages) {
     if (p.source?.format !== "ai" || p.source.aiNative) continue;
     const page = S().doc.pages.find((x) => x.id === p.id);
@@ -1295,9 +1318,16 @@ export async function elevateAiOnOpen(pages: readonly Page[]): Promise<number> {
       let found = pictures.get(asset.hash);
       if (!found) pictures.set(asset.hash, (found = aiPicturesOf(asset.hash).catch((e) => (console.warn("Illustrator pictures", e), new Map()))));
       const pics = (await found).get(pdfNode.pageIndex);
-      const { nodes, covers } = await elevatePdfText(asset.hash, pdfNode.pageIndex, page.width, !!pics?.strip);
+      // … else the pictures its PDF part has, one by one
+      let light = fromPdfs.get(asset.hash);
+      if (!pics && !light) {
+        const of = pages.flatMap((x) => x.nodes.flatMap((n) => (n.type === "PDF" && n.assetId === pdfNode.assetId ? [n.pageIndex] : [])));
+        fromPdfs.set(asset.hash, (light = pdfPicturesOf(asset.hash, of).catch((e) => (console.warn("PDF pictures", e), new Map()))));
+      }
+      const fromPdf = pics ? [] : ((await light)?.get(pdfNode.pageIndex) ?? []);
+      const { nodes, covers, order } = await elevatePdfText(asset.hash, pdfNode.pageIndex, page.width, fromPdf.length ? fromPdf.map((x) => x.item) : !!pics?.strip);
       const own = covers.some(isSurgeonMark); // (else the page could not be read: its pictures stay as they are)
-      const placed = pics && own ? placeAiPictures(nodes, pics, asset.hash, pdfNode.pageIndex) : null;
+      const placed = !own ? null : pics ? placeAiPictures(nodes, pics, asset.hash, pdfNode.pageIndex) : fromPdf.length && order ? placePdfPictures(nodes, fromPdf, order, asset.hash, pdfNode.pageIndex) : null;
       if (!nodes.length) continue;
       S().commit(t("doc.history.elevatePdf"), (d) => {
         const pg = draftPage(d, page.id)!;

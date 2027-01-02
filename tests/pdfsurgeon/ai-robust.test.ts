@@ -45,8 +45,11 @@ describe("PDF Surgeon — Illustrator files", () => {
     expect(report.editedVectors).toBe(1);
     expect(report.illustratorDataRemoved).toBe(true);
     const re = await PDFDocument.load(out);
-    const pi = re.getPage(0).node.get(PDFName.of("PieceInfo"));
-    expect(pi).toBeUndefined();
+    const pi = re.getPage(0).node.lookup(PDFName.of("PieceInfo"), PDFDict);
+    // (only our own mark stays: the page is still artwork when it is opened again)
+    expect(pi.keys().map((k) => k.decodeText())).toEqual(["Omniweave"]);
+    const again = elevatePage(await openSurgeonDoc(out), 0, { prefix: PREFIX, vectors: "auto" });
+    expect(again.nodes.map((n) => n.type)).toEqual(nodes.map((n) => n.type));
     expect(re.catalog.get(PDFName.of("OCProperties"))).toBeDefined();
     // the layer's marked content is still around the art
     const ops = await opList(await openJs(out), 0);

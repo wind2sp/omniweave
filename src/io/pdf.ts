@@ -25,10 +25,12 @@ import { pageView } from "./pdfsurgeon/document";
 import { useStore } from "../core/store";
 import { askPassword, getSecret, rememberSecret } from "./crypto/session";
 import { newPage, newPdf, newText, uid, type AssetRef, type OmwDocument, type Page, type PdfCover, type PdfNode, type SceneNode, type TextNode } from "../core/types";
+import { encodePng } from "./formats/png";
 import type { AiPagePictures } from "./pdfsurgeon/aiPictures";
-import { aiSaveNote, canSaveRules, PICTURES_MARK, SURGEON_MARK, elevatePage, isSurgeonMark, openSurgeonDoc, saveSurgical, strippedForView, type PageEditInput, type SaveReport, type SurgeonDoc } from "./pdfsurgeon";
+import { aiSaveNote, canSaveRules, PICTURES_MARK, SURGEON_MARK, elevatePage, isSurgeonMark, openSurgeonDoc, pdfPictures, picturesOutOf, somePicturesMark, saveSurgical, strippedForView, type PageEditInput, type PdfPicture, type SaveReport, type SurgeonDoc } from "./pdfsurgeon";
 import { setCMapLoader } from "./pdfsurgeon/bcmap";
 import { loadCMapPack, PackedCMapReaderFactory } from "./pdfCMaps";
+import { isMobile, isTauri } from "./platform";
 import { pretendardTtf } from "./pretendard";
 import { SAVE_CANCELLED } from "./errors";
 import { rotatePageInPlace } from "../core/pages";
@@ -132,14 +134,14 @@ export function pdfBitmap(hash: string, pageIndex: number, scale: number, onRead
   const bucket = exact ? Math.max(1 / 64, Math.round(scale * 1e4) / 1e4) : Math.min(4, Math.max(0.5, Math.pow(2, Math.ceil(Math.log2(Math.max(scale, 0.01))))));
   // elevated pages render without the elevated operations (their nodes draw them instead)
   const stripped = isElevatedInStore(originOf(hash), pageIndex);
-  const prefix = `${hash}:${pageIndex}:${"osp"[stripped]}:`;
+  const prefix = `${hash}:${pageIndex}:${stripped || "o"}:`;
   const key = `${prefix}${exact ? "x" : ""}${bucket}`;
   const v = bitmaps.get(key);
   if (v && v !== "loading") return v;
   if (!v) {
     bitmaps.set(key, "loading");
     (async () => {
-      const pdf = stripped ? await openStripped(hash, pageIndex, stripped === 2) : await openPdf(hash);
+      const pdf = stripped ? await openStripped(hash, pageIndex, outOf(stripped)) : await openPdf(hash);
       const page = await pdf.getPage(pageIndex + 1);
       const vp = page.getViewport({ scale: PDF_UNIT * bucket });
       const canvas = document.createElement("canvas");
@@ -218,7 +220,7 @@ function keepScreenBudget(keep: string) {
  */
 export function pdfScreenBitmap(hash: string, pageIndex: number, scale: number, cell: [number, number] | null, onReady: () => void): HTMLCanvasElement | null {
   const stripped = isElevatedInStore(originOf(hash), pageIndex);
-  const key = `${hash}:${pageIndex}:${"osp"[stripped]}:v${scale}${cell ? `c${cell[0]},${cell[1]}` : ""}`;
+  const key = `${hash}:${pageIndex}:${stripped || "o"}:v${scale}${cell ? `c${cell[0]},${cell[1]}` : ""}`;
   const v = screenMaps.get(key);
   if (v) {
     screenMaps.delete(key);
@@ -229,7 +231,7 @@ export function pdfScreenBitmap(hash: string, pageIndex: number, scale: number, 
   screenQueue.push(async () => {
     try {
       if (screenMaps.get(key) !== "loading") return;
-      const pdf = stripped ? await openStripped(hash, pageIndex, stripped === 2) : await openPdf(hash);
+      const pdf = stripped ? await openStripped(hash, pageIndex, outOf(stripped)) : await openPdf(hash);
       const page = await pdf.getPage(pageIndex + 1);
       const vp = page.getViewport({ scale: PDF_UNIT * scale });
       const W = Math.ceil(vp.width), H = Math.ceil(vp.height);
@@ -253,7 +255,7 @@ export function pdfScreenBitmap(hash: string, pageIndex: number, scale: number, 
 
 /** The sharpest whole-page render of the page already made (screen or bucket), to show while the right one renders. */
 export function pdfAnyBitmap(hash: string, pageIndex: number): ImageBitmap | HTMLCanvasElement | null {
-  const prefix = `${hash}:${pageIndex}:${"osp"[isElevatedInStore(originOf(hash), pageIndex)]}:`;
+  const prefix = `${hash}:${pageIndex}:${isElevatedInStore(originOf(hash), pageIndex) || "o"}:`;
   let best: ImageBitmap | HTMLCanvasElement | null = null;
   for (const m of [screenMaps, bitmaps] as Map<string, ImageBitmap | HTMLCanvasElement | "loading">[])
     for (const [k, b] of m) if (b !== "loading" && k.startsWith(prefix) && !/c\d+,\d+$/.test(k) && (!best || b.width > best.width)) best = b;
@@ -288,29 +290,30 @@ export function surgeonDoc(hash: string): Promise<SurgeonDoc> {
   return p;
 }
 
-/** "hash:page" of every elevated PDF page (2: its pictures are objects too), computed once per (immutable) document state. */
-const elevatedSets = new WeakMap<OmwDocument, Map<string, 1 | 2>>();
-function isElevatedInStore(hash: string, pageIndex: number): 0 | 1 | 2 {
+/** "hash:page" of every elevated PDF page ("s"; "p": its pictures are objects too; "i3.5": these of them), computed once per (immutable) document state. */
+const elevatedSets = new WeakMap<OmwDocument, Map<string, string>>();
+function isElevatedInStore(hash: string, pageIndex: number): string {
   let doc: OmwDocument;
   try {
     doc = useStore.getState().doc;
   } catch {
-    return 0;
+    return "";
   }
   let set = elevatedSets.get(doc);
   if (!set) {
     set = new Map();
     for (const page of [...doc.pages, ...doc.masters])
-      for (const n of page.nodes) if (n.type === "PDF" && n.covers.some(isSurgeonMark) && doc.assets[n.assetId]) set.set(`${doc.assets[n.assetId].hash}:${n.pageIndex}`, picturesOut(n) ? 2 : 1);
+      for (const n of page.nodes) if (n.type === "PDF" && n.covers.some(isSurgeonMark) && doc.assets[n.assetId]) set.set(`${doc.assets[n.assetId].hash}:${n.pageIndex}`, outKey(picturesOutOf(n.covers)));
     elevatedSets.set(doc, set);
   }
-  return set.get(`${hash}:${pageIndex}`) ?? 0;
+  return set.get(`${hash}:${pageIndex}`) ?? "";
 }
-/** Is the page drawn without the PDF's own pictures (they are objects, pdfsurgeon/aiPictures.ts)? */
-const picturesOut = (n: PdfNode) => n.covers.some((c) => isSurgeonMark(c) && c.y === PICTURES_MARK.y);
+/** Which of the PDF's own pictures the page is drawn without (they are objects, pdfsurgeon/aiPictures.ts, pdfPictures.ts). */
+const outKey = (out: boolean | readonly number[]) => (typeof out === "object" ? "i" + out.join(".") : out ? "p" : "s");
+const outOf = (key: string): boolean | number[] => (key[0] === "i" ? key.slice(1).split(".").filter(Boolean).map(Number) : key === "p");
 
-function openStripped(hash: string, pageIndex: number, pictures = false): Promise<PDFDocumentProxy> {
-  const key = `${hash}:${pageIndex}${pictures ? ":p" : ""}`;
+function openStripped(hash: string, pageIndex: number, pictures: boolean | readonly number[] = false): Promise<PDFDocumentProxy> {
+  const key = `${hash}:${pageIndex}:${outKey(pictures)}`;
   let p = strippedDocs.get(key);
   if (!p) {
     p = (async () => {
@@ -341,7 +344,7 @@ export async function pdfBytesForNode(hash: string, node: PdfNode): Promise<Uint
   if (hasEdits(edits)) hash = (await filledHash(hash, edits)) ?? hash;
   const sd = await surgeonDoc(hash);
   if (!node.covers.some(isSurgeonMark)) return sd.plain;
-  return strippedForView(sd, node.pageIndex, { prefix: surgeonPrefix(orig), vectors: "auto", pictures: picturesOut(node) });
+  return strippedForView(sd, node.pageIndex, { prefix: surgeonPrefix(orig), vectors: "auto", pictures: picturesOutOf(node.covers) });
 }
 
 // ───────── form values and new annotations (io/pdfsurgeon/forms.ts, annots.ts) ─────────
@@ -782,6 +785,45 @@ export async function aiPicturesOf(assetHash: string): Promise<Map<number, AiPag
     w.terminate();
   }
 }
+/**
+ * The pictures of a page of an .ai that can be objects, from its PDF part alone (pdfsurgeon/pdfPictures.ts): on a phone,
+ * and where Illustrator's data has none to give.
+ */
+export async function pdfPicturesOf(assetHash: string, pages: number[]): Promise<Map<number, PdfPicture[]>> {
+  const bytes = getBlob(assetHash), prefix = surgeonPrefix(assetHash);
+  if (!bytes) return new Map();
+  const { fidelityWorker } = await import("../core/fidelity/run");
+  const sd = await surgeonDoc(assetHash);
+  const w = sd.encryption ? null : fidelityWorker(); // (a protected file was opened here with its password)
+  let found: [number, PdfPicture[]][];
+  if (!w) found = pages.map((i) => [i, pdfPictures(sd, i, { prefix, vectors: "auto" })]);
+  else
+    try {
+      found = await new Promise((resolve, reject) => {
+        w.onmessage = (e) => (e.data.kind === "pdfPictures" ? resolve(e.data.pages) : reject(new Error(e.data.message)));
+        w.onerror = (e) => reject(new Error(e.message));
+        w.postMessage({ kind: "pdfPictures", bytes, pages, prefix });
+      });
+    } finally {
+      w.terminate();
+    }
+  for (const [, ps] of found) for (const p of ps) if (p.alpha) await withAlpha(p);
+  return new Map(found);
+}
+/** A JPEG with its transparency, as a PNG. */
+async function withAlpha(p: PdfPicture) {
+  const bmp = await createImageBitmap(new Blob([p.bytes as BlobPart], { type: p.mime }));
+  const c = document.createElement("canvas");
+  (c.width = p.w), (c.height = p.h);
+  const g = c.getContext("2d")!;
+  g.drawImage(bmp, 0, 0, p.w, p.h);
+  bmp.close();
+  const px = g.getImageData(0, 0, p.w, p.h).data;
+  for (let i = 0; i < p.alpha!.length; i++) px[i * 4 + 3] = p.alpha![i];
+  p.bytes = encodePng(px, p.w, p.h, 2);
+  p.mime = "image/png";
+  delete p.alpha;
+}
 const onPhone = () => /Android|iPhone|iPad|iPod|Mobile/i.test(globalThis.navigator?.userAgent ?? "");
 
 /**
@@ -791,7 +833,7 @@ const onPhone = () => /Android|iPhone|iPad|iPod|Mobile/i.test(globalThis.navigat
  * UI that the page is already elevated. Falls back to the cover-rectangle method when the engine
  * cannot read the page or finds no editable text.
  */
-export async function elevatePdfText(assetHash: string, pageIndex: number, pageW: number, pictures = false): Promise<{ nodes: SceneNode[]; covers: PdfCover[]; keptShapes?: number }> {
+export async function elevatePdfText(assetHash: string, pageIndex: number, pageW: number, pictures: boolean | readonly number[] = false): Promise<{ nodes: SceneNode[]; covers: PdfCover[]; keptShapes?: number; order?: Map<string, number> }> {
   try {
     const sd = await surgeonDoc(assetHash);
     const r = elevatePage(sd, pageIndex, { prefix: surgeonPrefix(assetHash), vectors: "auto", picturesOut: pictures });
@@ -799,7 +841,7 @@ export async function elevatePdfText(assetHash: string, pageIndex: number, pageW
     if (r.nodes.length || pictures) {
       // warm the stripped background so the first paint after elevation is already clean
       void openStripped(assetHash, pageIndex, pictures).catch((e) => console.error("PDF Surgeon background", e));
-      return { nodes: r.nodes, covers: [{ ...(pictures ? PICTURES_MARK : SURGEON_MARK) }], keptShapes: r.keptShapes };
+      return { nodes: r.nodes, covers: [typeof pictures === "object" ? somePicturesMark(pictures) : { ...(pictures ? PICTURES_MARK : SURGEON_MARK) }], keptShapes: r.keptShapes, order: r.order };
     }
   } catch (e) {
     console.warn("PDF Surgeon could not elevate this page; using cover rectangles", e);
@@ -905,6 +947,18 @@ export function loadFallbackFont(): Promise<Uint8Array> {
     fallbackFontBytes.catch(() => (fallbackFontBytes = null));
   }
   return fallbackFontBytes;
+}
+
+/** The program of a font installed on this PC by its PostScript name (Windows app, src-tauri/src/fonts.rs); null elsewhere. */
+async function installedFont(name: string): Promise<Uint8Array | null> {
+  if (!isTauri || isMobile) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const b = new Uint8Array(await invoke<ArrayBuffer>("installed_font", { name }));
+    return b.length ? b : null;
+  } catch {
+    return null; // macOS / Linux: no such command
+  }
 }
 
 const pdfNodeOf = (p: Page) => p.nodes.find((n): n is PdfNode => n.type === "PDF");
@@ -1028,7 +1082,7 @@ async function saveFileUpdate(doc: OmwDocument, page: Page, pages: Page[], extra
       ...(mark ? { rules: mark.x } : {}),
       covers: n.covers.filter((c) => !isSurgeonMark(c)),
       pdfNode: { transform: n.transform, width: n.width, crop: n.crop },
-      ...(p.source?.aiPictures ? { pictures: { refs: p.source.aiPictures, out: picturesOut(n) } } : {}),
+      ...(p.source?.aiPictures ? { pictures: { refs: p.source.aiPictures, out: picturesOutOf(n.covers) } } : {}),
       // the design mode's perspective grid, kept in the page-piece data (io/pdfsurgeon/omwPiece.ts)
       omw: { perspGrid: p.perspGrid ?? null },
     });
@@ -1037,6 +1091,8 @@ async function saveFileUpdate(doc: OmwDocument, page: Page, pages: Page[], extra
     prefix: surgeonPrefix(asset.hash),
     vectors: "auto",
     fallbackFont: loadFallbackFont,
+    boldFallbackFont: () => pretendardTtf("bold"),
+    installedFont,
     imageBytes: (id) => {
       const a = doc.assets[id];
       const b = a && getBlob(a.hash);

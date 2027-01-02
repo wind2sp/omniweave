@@ -188,7 +188,7 @@ function makeUnit(a: PageAnalysis, key: string, bytes: Uint8Array, resources: PD
 
 const numArgs = (args: PdfVal[]) => args.filter((x): x is number => typeof x === "number");
 
-function resCategory(doc: SurgeonDoc, res: PDFDict | undefined, cat: string, name: string): PDFObject | undefined {
+export function resCategory(doc: SurgeonDoc, res: PDFDict | undefined, cat: string, name: string): PDFObject | undefined {
   const d = dictOf(dget(doc.ctx, res, cat));
   return d ? d.get(PDFName.of(name)) : undefined;
 }

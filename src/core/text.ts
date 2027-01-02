@@ -226,7 +226,8 @@ export function cssFamily(r: Pick<TextRun, "fontFamily" | "latinFont"> & { text?
   if ((!r.fontFamily || r.fontFamily === "Pretendard") && !latin) return FONT_FALLBACK;
   const f = r.fontFamily || "";
   const own = f.startsWith("omw-pdf-") ? familyForText(f, r.text) : f;
-  if (own !== f) return `${own ? cssString(own) + ", " : ""}${DOC_FALLBACK}`;
+  // (the stand-in is Pretendard, as in the saved PDF / .ai: io/pdfsurgeon/write.ts)
+  if (own !== f || (f.startsWith("omw-pdf-") && !latin)) return `${own ? cssString(own) + ", " : ""}${FONT_FALLBACK}`;
   const names = latin ? (CJK_FONT.test(latin) && f ? [f, latin] : [latin, ...(f ? [f] : [])]) : [f];
   const serif = SERIF_NAME.test(f || latin);
   return `${names.map(docFamily).join(", ")}, ${serif ? SERIF_FALLBACK + ", " : ""}${DOC_FALLBACK}`;

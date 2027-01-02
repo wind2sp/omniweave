@@ -5,7 +5,7 @@
 import { PDFArray, PDFName, PDFRef, PDFStream } from "pdf-lib";
 import { t } from "../../i18n";
 import { newText, newVector, type Contour, type TextNode, type TextRun, type VectorAnchor, type VectorNode } from "../../core/types";
-import { dget, dictOf, look, numArray, numOf, streamBytes, hasIllustratorData, hiddenOcgs, pageContent, pageResources, pageView, refKey, type SurgeonDoc } from "./document";
+import { dget, dictOf, look, numArray, numOf, streamBytes, hasArtworkMark, hasIllustratorData, hiddenOcgs, pageContent, pageResources, pageView, refKey, type SurgeonDoc } from "./document";
 import { analyzePage, patternGradient, shadingGradient, type ImageDraw, type PageAnalysis, type PathPaint, type ShadeGradient, type StreamUnit, type TextShow } from "./interpret";
 import { parseOps } from "./syntax";
 import { paintBox } from "../../core/vector";
@@ -50,8 +50,11 @@ export interface ElevateOptions {
    * (index.ts ENGINE_VERSION). Default on.
    */
   splitFrames?: boolean;
-  /** the page's pictures are objects too (aiPictures.ts): what is under them does not stay in the background for them */
-  picturesOut?: boolean;
+  /**
+   * the page's pictures are objects too (aiPictures.ts) — or those of these item numbers (pdfPictures.ts): what is
+   * under them does not stay in the background for them
+   */
+  picturesOut?: boolean | readonly number[];
   /** above this many paths a page keeps its vectors in the background */
   maxVectors?: number;
 }
@@ -116,7 +119,7 @@ function maskState(doc: SurgeonDoc, unit: MaskUnit, at: number): { bits: number;
   }
   return { bits: st.bits[at] ?? 0, gsAt: st.gsAt[at] ?? -1 };
 }
-function maskedAt(doc: SurgeonDoc, unit: MaskUnit | undefined, at: number): boolean {
+export function maskedAt(doc: SurgeonDoc, unit: MaskUnit | undefined, at: number): boolean {
   return !unit || maskState(doc, unit, at).bits !== 0;
 }
 
@@ -179,14 +182,14 @@ function maskFade(doc: SurgeonDoc, unit: StreamUnit, sh: ImageDraw, illustrator:
 const marked = new WeakMap<object, boolean>();
 /**
  * An Illustrator file whose page lost its /PieceInfo (re-saved by another tool) still carries Illustrator's "%AI<n>_"
- * comments: its paths are artwork to edit too. Cached per document.
+ * comments: its paths are artwork to edit too. So is one whose data our own save dropped. Cached per document.
  */
 export function illustratorMarked(doc: SurgeonDoc): boolean {
   let v = marked.get(doc);
   if (v === undefined) {
     const b = doc.plain;
-    v = false;
-    for (let i = b.indexOf(0x25); i >= 0 && i + 5 < b.length; i = b.indexOf(0x25, i + 1))
+    v = hasArtworkMark(doc);
+    for (let i = v ? -1 : b.indexOf(0x25); i >= 0 && i + 5 < b.length; i = b.indexOf(0x25, i + 1))
       if (b[i + 1] === 0x41 && b[i + 2] === 0x49 && b[i + 3] >= 0x30 && b[i + 3] <= 0x39 && b[i + 4] === 0x5f) {
         v = true;
         break;
@@ -217,6 +220,8 @@ export function modelPage(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptio
   };
   // text an image painted later covers (Illustrator's PDF copy: a caption under its own raster preview) is not seen
   // on the page: elevated, it would be drawn above that image — it stays in the background, where it was
+  const outSet = typeof opts.picturesOut === "object" ? new Set(opts.picturesOut) : null;
+  const isOut = (k: number) => (outSet ? outSet.has(k) : !!opts.picturesOut);
   const pictures = analysis.items.map((x, k) => [x, k] as const).filter(([x]) => x.kind === "image" && !x.hidden && !x.name.startsWith("sh:"));
   const aiPage = hasIllustratorData(doc, pageIndex) || illustratorMarked(doc);
   const lines = buildLines(analysis, editableUnit, opts.prefix, pageIndex, vp.width, aiPage && opts.splitFrames !== false ? 1 : 2.5).filter((l) => {
@@ -224,7 +229,7 @@ export function modelPage(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptio
     if (!pictures.length || !gs.length) return true;
     const box = { x0: Math.min(...gs.map((g) => g.x0)), y0: Math.min(...gs.map((g) => g.y0)), x1: Math.max(...gs.map((g) => g.x1)), y1: Math.max(...gs.map((g) => g.y1)) };
     const first = Math.min(...l.shows.map((s) => analysis.items.indexOf(s)));
-    return opts.picturesOut || !pictures.some(([x, k]) => k > first && x.kind === "image" && overlaps(imageBox(x.base), box));
+    return !pictures.some(([x, k]) => k > first && !isOut(k) && x.kind === "image" && overlaps(imageBox(x.base), box));
   });
   const wantVectors = opts.vectors === true || (opts.vectors !== false && (hasIllustratorData(doc, pageIndex) || illustratorMarked(doc)));
   let vectors: VectorItem[] = [];
@@ -315,7 +320,7 @@ export function modelPage(doc: SurgeonDoc, pageIndex: number, opts: ElevateOptio
           keep.add(k);
           above.push(bx);
         }
-      } else if (x.kind === "image" ? !x.hidden && !(opts.picturesOut && !x.name.startsWith("sh:")) : x.kind === "text" ? true : x.kind === "path" && !x.clip && x.paintOp !== "n" && !x.hidden) above.push(bx);
+      } else if (x.kind === "image" ? !x.hidden && !(isOut(k) && !x.name.startsWith("sh:")) : x.kind === "text" ? true : x.kind === "path" && !x.clip && x.paintOp !== "n" && !x.hidden) above.push(bx);
     }
     const paths = analysis.items.map((x, k) => [x, k] as const).filter(([x, k]) => elevatable(x, k) && !keep.has(k));
     const max = opts.maxVectors ?? 3000;

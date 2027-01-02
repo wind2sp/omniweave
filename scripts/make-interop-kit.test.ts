@@ -635,7 +635,8 @@ describe("PDF", () => {
     const { bytes, report } = await saveSurgical(sd, [{ pageIndex: 0, nodes, elevated: true }, { pageIndex: 1, nodes: [], elevated: false }], { prefix: "kit", vectors: true, fallbackFont });
     surgeonOut = bytes;
     const file = "pdf-03-surgeon-edited.pdf";
-    const newChars = [...new Set([...KO_TO].filter((c) => c.trim() && !KO_FROM.includes(c)))].sort();
+    // a letter the subset lacks takes the whole Hangul of the line to the stand-in font (never two fonts in a word)
+    const newChars = [...new Set([...KO_TO].filter((c) => /\p{Script=Hangul}/u.test(c)))].sort();
     check(file, "보고서: 바뀐 줄·패스", [report.changed, report.editedText, report.editedVectors, report.skipped], [true, 2, 1, []]);
     check(file, "대체 글꼴로 쓴 글자(원본 하위 글꼴에 없는 글자)", [...report.fallbackChars].sort(), newChars);
     const texts = [

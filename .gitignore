@@ -24,3 +24,4 @@ qa/interop/.adobe-work/
 # Store trailer frames (marketing/video/store_trailer/make_trailer.py makes them again)
 marketing/video/store_trailer/frames/
 dist-mobile/
+qa/aitext/out/

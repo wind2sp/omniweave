@@ -9,8 +9,8 @@
 // features are not restored) and the person is told why. Either way the file is then written in full
 // so the old private data does not stay behind. Unedited files are never touched.
 
-import { PDFDict, PDFName, PDFRawStream, PDFRef } from "pdf-lib";
-import { dictOf, look, pageDict, type SurgeonDoc } from "./document";
+import { PDFDict, PDFName, PDFRawStream, PDFRef, PDFString } from "pdf-lib";
+import { ARTWORK_KEY, dictOf, look, pageDict, type SurgeonDoc } from "./document";
 import { modelPage } from "./elevate";
 import { t } from "../../i18n";
 import { cloneDict } from "./incremental";
@@ -29,8 +29,12 @@ export function stripIllustratorData(doc: SurgeonDoc, se: Marker): boolean {
     if (!pi || !pi.get(PDFName.of("Illustrator"))) return;
     const copy = cloneDict(doc.ctx, pi);
     copy.delete(PDFName.of("Illustrator"));
-    if (copy.keys().length) pd.set(PDFName.of("PieceInfo"), copy);
-    else pd.delete(PDFName.of("PieceInfo"));
+    // the page is artwork still: opened again, its text lines and paths must come out as they did before the save
+    const now = PDFString.fromDate(new Date());
+    copy.set(PDFName.of(ARTWORK_KEY), doc.ctx.obj({ LastModified: now, Private: doc.ctx.obj({ Artwork: true }) }));
+    pd.set(PDFName.of("PieceInfo"), copy);
+    // (the dictionary as a whole is dated on the page: ISO 32000-1 §14.5)
+    if (!pd.get(PDFName.of("LastModified"))) pd.set(PDFName.of("LastModified"), now);
     se.mark(ref);
     removed = true;
   });
@@ -103,6 +107,34 @@ export function aiXmpThumbnail(bytes: Uint8Array): Uint8Array | null {
 }
 
 /**
+ * The packet without its <xmp:Thumbnails> elements and the blank space before each. Found from the tag, never by a
+ * pattern that starts with the blank space: a packet is padded with long runs of it, and such a pattern looks through
+ * the rest of a run again from every blank (minutes for one save).
+ */
+export function withoutThumbnails(s: string): string {
+  const TAG = "<xmp:Thumbnails", END = "</xmp:Thumbnails>";
+  let out = "", from = 0;
+  for (let a = s.indexOf(TAG); a >= 0; a = s.indexOf(TAG, a + 1)) {
+    const gt = s.indexOf(">", a);
+    if (gt < 0) break;
+    const inner = s.slice(a + TAG.length, gt);
+    let e: number;
+    if (inner === "") {
+      const k = s.indexOf(END, gt);
+      if (k < 0) break;
+      e = k + END.length;
+    } else if (inner.trim() === "/") e = gt + 1;
+    else continue;
+    let b = a;
+    while (b > from && /\s/.test(s[b - 1])) b--;
+    out += s.slice(from, b);
+    from = e;
+    a = e - 1;
+  }
+  return out + s.slice(from);
+}
+
+/**
  * Remove the artwork preview (<xmp:Thumbnails>, see aiXmpThumbnail) from the document's XMP packet: after an edit it
  * shows the OLD artwork and text. Illustrator writes a new one the next time it saves. Only an unfiltered catalog
  * /Metadata stream is changed; returns true when a preview was removed (the caller writes the file in full).
@@ -117,7 +149,7 @@ export function dropXmpThumbnail(doc: SurgeonDoc): boolean {
   const b = st.contents;
   let s = "";
   for (let i = 0; i < b.length; i += 65536) s += String.fromCharCode(...b.subarray(i, i + 65536));
-  const out = s.replace(/\s*<xmp:Thumbnails>[\s\S]*?<\/xmp:Thumbnails>/g, "").replace(/\s*<xmp:Thumbnails\s*\/>/g, "");
+  const out = withoutThumbnails(s);
   if (out === s) return false;
   const bytes = new Uint8Array(out.length);
   for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;

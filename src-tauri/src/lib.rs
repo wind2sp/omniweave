@@ -5,6 +5,8 @@ mod mobile;
 #[cfg(desktop)]
 mod portable;
 #[cfg(windows)]
+mod fonts;
+#[cfg(windows)]
 mod windows_link;
 mod spell;
 
@@ -335,7 +337,7 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .invoke_handler(tauri::generate_handler![startup_files, startup_bytes, is_portable, is_store_package, installer_language, update_log, update_diag, update_test_mode, portable::portable_update_download, portable::portable_update_finish, #[cfg(windows)] windows_link::cursor_here, spell::spell_languages, spell::spell_check, spell::spell_suggest, spell::spell_add, spell::spell_ignore]);
+        .invoke_handler(tauri::generate_handler![startup_files, startup_bytes, is_portable, is_store_package, installer_language, update_log, update_diag, update_test_mode, portable::portable_update_download, portable::portable_update_finish, #[cfg(windows)] windows_link::cursor_here, #[cfg(windows)] fonts::installed_font, spell::spell_languages, spell::spell_check, spell::spell_suggest, spell::spell_add, spell::spell_ignore]);
     #[cfg(mobile)]
     let builder = builder.manage(OpenedFiles::default()).invoke_handler(tauri::generate_handler![opened_files, mobile::share_bytes, mobile::content_name, mobile::scan_photo, mobile::stage_put, mobile::share_staged, mobile::save_staged, mobile::print_staged, mobile::present_mode, mobile::persist_uri, mobile::can_write_uri, mobile::received_log, mobile::received_note, startup_files, startup_bytes, is_portable, is_store_package, installer_language, update_log, update_diag, update_test_mode, spell::spell_languages, spell::spell_check, spell::spell_suggest, spell::spell_add, spell::spell_ignore]);
     builder

@@ -89,14 +89,15 @@ describe.skipIf(!layers)("Illustrator reference: ai_layers.ai (2 artboards, 3 la
     expect(isIllustratorPdf(reopened)).toBe(true);
   });
 
-  it("an English edit with new letters falls back only for the letters the subset lacks", async () => {
+  it("an English edit with letters the subset lacks is written in one font, not two inside a word", async () => {
     const doc = await openSurgeonDoc(bytes);
     const el = elevatePage(doc, 0, { prefix: PREFIX, vectors: "auto" });
     const en = el.nodes.find((n): n is TextNode => n.type === "TEXT" && /^[\x20-\x7e]+$/.test(lineText(n)))!;
     const text = lineText(en) + " 2026";
     const nodes = el.nodes.map((n) => (n === en ? { ...en, paragraphs: [{ ...en.paragraphs[0], runs: [{ ...en.paragraphs[0].runs[0], text }] }] } : n));
     const { bytes: out, report } = await saveSurgical(doc, [{ pageIndex: 0, nodes, elevated: true }], { prefix: PREFIX, vectors: "auto", fallbackFont });
-    for (const c of report.fallbackChars) expect(lineText(en)).not.toContain(c);
+    // (every letter of the line, or none when the subset has them all)
+    if (report.fallbackChars.length) for (const c of text.replace(/\s/g, "")) expect(report.fallbackChars).toContain(c);
     expect(joined(await pageText(await openJs(out), 0))).toContain(text.replace(/\s+/g, ""));
   });
 });
